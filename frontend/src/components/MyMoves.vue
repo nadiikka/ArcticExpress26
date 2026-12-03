@@ -35,7 +35,7 @@ defineExpose({ load })
           <span :class="{ ok: m.paid }">{{ m.paid ? '✓ checkout paid' : 'checkout open' }}</span>
           <span v-if="m.redeemed !== null">redeemed {{ m.redeemed }}×</span>
           <span>{{ m.orders }} orders · {{ m.revenue }}</span>
-          <a v-if="!m.paid && m.checkout_url" :href="m.checkout_url">pay with a test card</a>
+          <a v-if="!m.paid && m.checkout_url" :href="m.checkout_url">open its checkout</a>
         </div>
       </li>
     </ul>

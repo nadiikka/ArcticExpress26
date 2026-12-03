@@ -97,6 +97,21 @@ The checks are deterministic code, not another model call.
 
 Copy `.env.example` to `.env`. You need `KEENABLE_API_KEY` and `ANTHROPIC_API_KEY` for live runs. CREEM is optional.
 
+## Deploy
+
+One container serves the API and the built site:
+
+```bash
+docker build -t precedent .
+docker run -p 8000:8000 --env-file .env -e PUBLIC_URL=https://your-domain precedent
+```
+
+Without Docker: `cd frontend && npm run build`, then run uvicorn as above; it serves `frontend/dist` at `/`.
+
+- `PUBLIC_URL` must be the site's public address: CREEM sends buyers back there after a checkout.
+- Paying for Watch is confirmed by asking CREEM, so no webhook is needed. To count sales per report as well, point a CREEM webhook at `PUBLIC_URL/api/creem/webhook` and set `CREEM_WEBHOOK_SECRET`.
+- Reports, watches and drafts are JSON files under `DATA_DIR`: mount a volume there to keep them.
+
 ## Tests
 
 ```bash

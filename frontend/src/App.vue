@@ -35,8 +35,8 @@ const QUESTIONS = ['What should I do next?', 'Should I change my pricing?', 'How
 
 function fresh() {
   return { runId: '', replay: false, profile: null, url: '', competitors: [], today: '', asOf: null, stations: [],
-    steps: {}, current: '', warn: [], moves: [], corrected: [], prices: [], sales: null, playbook: [],
-    analysis: null, hindsight: null, evidence: [], usage: null, done: false }
+    steps: {}, current: '', moves: [], corrected: [], prices: [], sales: null, playbook: [],
+    analysis: null, hindsight: null, evidence: [], done: false }
 }
 
 onMounted(async () => {
@@ -95,7 +95,6 @@ function onEvent(e) {
     case 'step':
       r.steps = { ...r.steps, [e.station]: { status: e.status === 'warn' ? (r.steps[e.station]?.status || 'start') : e.status, note: e.note } }
       if (e.status === 'start') r.current = e.station
-      if (e.status === 'warn') r.warn.push(e.note)
       if (e.claus) claus.value = e.claus
       break
     case 'prices': r.prices = e.items; break
@@ -105,7 +104,6 @@ function onEvent(e) {
     case 'analysis': r.analysis = e; claus.value = e.claus_says; break
     case 'hindsight': r.hindsight = e; claus.value = `Graded against what really happened: ${e.score}`; break
     case 'evidence': r.evidence = e.items; break
-    case 'usage': r.usage = e; break
     case 'done': r.done = true; break
     case 'error': error.value = e.message; break
   }
@@ -182,15 +180,6 @@ const stats = computed(() => {
     sourced: r.moves.filter((m) => m.check_status === 'sourced').length,
   }
 })
-const usageLine = computed(() => {
-  const u = r.usage
-  if (!u) return ''
-  const kn = u.keenable || {}
-  return [`${kn.search || 0} Keenable searches`, `${kn.fetch || 0} fetches`,
-    kn.time_machine_versions ? `${kn.time_machine_versions} Time Machine lookups` : '',
-    `${Object.values(u.creem || {}).reduce((a, b) => a + b, 0)} CREEM calls`, `${u.claude?.calls || 0} Claude calls`,
-    `${u.evidence} sources`, `${u.moves} moves`, `${u.seconds}s`].filter(Boolean).join(' · ')
-})
 const TABS = computed(() => [
   ['overview', 'What to do'], ['moves', `Moves${r.moves.length ? ` · ${r.moves.length}` : ''}`],
   ['scenarios', 'Scenarios'], ['playbook', 'What worked'], ...(r.hindsight ? [['hindsight', 'Hindsight']] : []),
@@ -202,8 +191,6 @@ const doneNotes = computed(() => Object.fromEntries(Object.entries(r.steps).filt
 <template>
   <header class="top">
     <a class="brand" href="/" @click.prevent="restart"><span>P</span>recedent</a>
-    <span class="svc mono">Keenable {{ services.keenable ? 'on' : 'off' }} · Claude {{ services.claude ? 'on' : 'off' }} ·
-      CREEM {{ services.creem ? services.creem_mode : 'off' }}</span>
   </header>
 
   <!-- 1. Start: just a URL -->
@@ -217,7 +204,7 @@ const doneNotes = computed(() => Object.fromEntries(Object.entries(r.steps).filt
       <input v-model="url" placeholder="yourcompany.com" aria-label="Your website" :disabled="phase === 'reading' || !services.live" />
       <button class="btn gold" :disabled="phase === 'reading' || !services.live">{{ phase === 'reading' ? 'Reading…' : 'Read my market' }}</button>
     </form>
-    <p v-if="!services.live" class="hint mono rise" style="--d: 4">Live mode needs KEENABLE_API_KEY and ANTHROPIC_API_KEY. The recorded runs below work without keys.</p>
+    <p v-if="!services.live" class="hint mono rise" style="--d: 4">Live analysis isn't switched on here yet. Watch one of the recorded runs below.</p>
     <p v-if="error" class="err">{{ error }}</p>
     <div v-if="services.recordings?.length" class="recorded rise" style="--d: 4">
       <span class="mono">or watch a recorded live run:</span>
@@ -296,7 +283,6 @@ const doneNotes = computed(() => Object.fromEntries(Object.entries(r.steps).filt
 
     <Rooftops v-if="r.stations.length" :stations="r.stations" :current="r.current" :done="doneNotes"
               :note="r.done ? '' : claus" />
-    <p v-for="w in r.warn" :key="w" class="warn mono">⚠ {{ w }}</p>
     <p v-if="error" class="err">{{ error }}</p>
 
     <div v-if="r.moves.length" class="stats rise">
@@ -371,7 +357,6 @@ const doneNotes = computed(() => Object.fromEntries(Object.entries(r.steps).filt
 
     <div v-else-if="tab === 'watch'" class="pane"><Watch :run-id="r.runId" :competitors="r.competitors" :checkout-id="returnCheckout" @verified="returnCheckout = ''" /></div>
 
-    <p v-if="usageLine" class="usage mono">{{ usageLine }}</p>
   </section>
 
   <footer class="mono">Precedent shows precedents, not prophecies. Every claim links to its source.</footer>
@@ -381,7 +366,6 @@ const doneNotes = computed(() => Object.fromEntries(Object.entries(r.steps).filt
 .top { max-width: 1160px; margin: 0 auto; padding: 22px 28px 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .brand { font-family: var(--display); font-size: 24px; text-decoration: none; color: var(--paper); }
 .brand span { color: var(--gold); }
-.svc { color: var(--frost); }
 
 .hero { max-width: 1160px; margin: 0 auto; padding: 60px 28px 40px; }
 .kicker { color: var(--frost); margin: 0 0 10px; }
@@ -437,7 +421,6 @@ const doneNotes = computed(() => Object.fromEntries(Object.entries(r.steps).filt
 .btn.ghost { color: var(--paper); }
 
 .add-err { color: var(--wax); margin: 4px 0 0; font-size: 15px; }
-.warn { color: var(--gold-soft); margin: 10px 0 0; }
 
 .stats { display: flex; gap: 34px; flex-wrap: wrap; margin: 28px 0 0; }
 .stats div { display: grid; }
@@ -472,7 +455,6 @@ const doneNotes = computed(() => Object.fromEntries(Object.entries(r.steps).filt
 .verdict { font-family: var(--mono); font-size: 12px; padding: 1px 8px; border-radius: 99px; margin-right: 8px; background: #0000001a; }
 .verdict.paid_off { background: var(--pine); color: #fff; }
 .verdict.would_have_hurt { background: var(--wax); color: #fff; }
-.usage { margin-top: 36px; color: var(--frost); border-top: 1px solid var(--line); padding-top: 14px; }
 footer { text-align: center; color: #7d8ea3; padding: 20px 0 40px; }
 @media (max-width: 900px) { .how { grid-template-columns: 1fr 1fr; } .facts { grid-template-columns: 1fr; } }
 </style>

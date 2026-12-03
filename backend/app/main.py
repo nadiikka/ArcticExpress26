@@ -14,12 +14,14 @@ import asyncio
 import hashlib
 import json
 import secrets
+from pathlib import Path
 from datetime import date, datetime
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import agent, store
@@ -32,7 +34,8 @@ from .pipeline import NotReady, prepare, run
 from .profile import find_company, host_of
 
 app = FastAPI(title="Precedent")
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+app.add_middleware(CORSMiddleware, allow_origins=list({"http://localhost:5173", "http://127.0.0.1:5173",
+                                                        get_settings().public_url}),
                    allow_methods=["GET", "POST"], allow_headers=["*"])
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
@@ -475,3 +478,9 @@ async def creem_webhook(request: Request, settings: SettingsDep) -> dict[str, bo
 @app.get("/api/sales/{run_id}")
 async def sales(run_id: str, settings: SettingsDep) -> dict[str, Any]:
     return store.sale_stats(settings.data_dir, run_id)
+
+
+# In production one server does it all: the built frontend is served next to the API.
+WEB = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+if WEB.is_dir():
+    app.mount("/", StaticFiles(directory=WEB, html=True), name="web")

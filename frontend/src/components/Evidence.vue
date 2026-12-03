@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 
 const props = defineProps({ items: Array, used: Object })
 const onlyUsed = ref(true)
-const SOURCE = { search: 'Keenable Search', fetch: 'Keenable Fetch', history: 'point-in-time search', live: 'live fetch, today' }
+const SOURCE = { search: 'Keenable Search', fetch: 'Keenable Fetch', history: 'price history', live: 'live fetch, today' }
 const shown = computed(() => props.items.filter((e) => !onlyUsed.value || props.used.has(e.id)))
 const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, '') } catch { return u } }
 </script>

@@ -49,9 +49,8 @@ async function start(i) {
           <button v-else-if="r.action === 'watch'" class="btn ghost dark" @click="emit('watch')">Keep watching for me</button>
         </footer>
         <p v-if="state[i]?.error" class="err">{{ state[i].error }}</p>
-        <p v-if="ACTION[r.action] && creem?.creem && !state[i]?.done" class="note mono">
-          {{ creem.creem_mode === 'live' ? `Live CREEM store: this creates a real ${r.action === 'discount' ? 'discount code' : 'product'}.`
-            : 'CREEM test mode: pay its checkout with a test card, nothing is charged.' }}</p>
+        <p v-if="ACTION[r.action] && creem?.creem_mode === 'live' && !state[i]?.done" class="note mono">
+          This creates a real {{ r.action === 'discount' ? 'discount code' : 'plan' }} in your CREEM store.</p>
       </div>
     </article>
   </div>
