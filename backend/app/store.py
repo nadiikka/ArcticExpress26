@@ -11,6 +11,9 @@ from typing import Any
 _lock = asyncio.Lock()
 RUN_ID = re.compile(r"^run-[a-f0-9]{10}$")
 DRAFT_ID = re.compile(r"^draft-[a-f0-9]{10}$")
+SUBSCRIBER_ID = re.compile(r"^[a-f0-9]{32}$")  # one per browser: Watch is paid per subscriber, not per report
+WATCH_ID = re.compile(r"^run-[a-f0-9]{10}\.[a-f0-9]{32}$")  # a report watched by one subscriber
+PATTERNS = {"drafts": DRAFT_ID, "subscribers": SUBSCRIBER_ID, "watches": WATCH_ID}
 RECORDED = Path(__file__).resolve().parent / "recorded"
 
 
@@ -26,7 +29,7 @@ async def save(data_dir: Path, kind: str, item_id: str, payload: dict[str, Any])
 
 
 def load(data_dir: Path, kind: str, item_id: str) -> dict[str, Any] | None:
-    pattern = DRAFT_ID if kind == "drafts" else RUN_ID
+    pattern = PATTERNS.get(kind, RUN_ID)
     if not pattern.match(item_id):
         return None
     path = _dir(data_dir, kind) / f"{item_id}.json"

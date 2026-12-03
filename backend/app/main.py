@@ -19,7 +19,7 @@ from pathlib import Path
 from datetime import date, datetime
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -41,6 +41,17 @@ app.add_middleware(CORSMiddleware, allow_origins=list({"http://localhost:5173", 
 
 log = logging.getLogger("precedent")
 SettingsDep = Annotated[Settings, Depends(get_settings)]
+
+
+def _subscriber(x_precedent_subscriber: Annotated[str | None, Header()] = None) -> str:
+    """Each browser keeps a random subscriber id. Watch is paid per subscriber, so a paid
+    report doesn't open for a different browser (or a private window) that views it."""
+    if not x_precedent_subscriber or not store.SUBSCRIBER_ID.match(x_precedent_subscriber):
+        raise HTTPException(400, "Your browser didn't say who you are. Reload the page and try again.")
+    return x_precedent_subscriber
+
+
+SubscriberDep = Annotated[str, Depends(_subscriber)]
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
@@ -330,14 +341,14 @@ async def my_moves(run_id: str, settings: SettingsDep) -> dict[str, Any]:
     return {"items": out}
 
 
-async def _start_watch(settings: Settings, run_id: str) -> dict[str, Any]:
+async def _start_watch(settings: Settings, run_id: str, sub: str) -> dict[str, Any]:
     """One Keenable page monitor per competitor pricing page and one search monitor per
     competitor's news. Adds only what's missing."""
     data = store.load_run(settings.data_dir, run_id)
     start = _event(data, "start") if data else None
     if not start:
         raise HTTPException(404, "No such run")
-    watch_data = _watch_data(settings, run_id)
+    watch_data = _watch_data(settings, run_id, sub)
     watched = {m["company"] for m in watch_data["monitors"]}
     wanted = [c for c in start["competitors"] if c["name"] not in watched]
     try:
@@ -347,23 +358,28 @@ async def _start_watch(settings: Settings, run_id: str) -> dict[str, Any]:
                 page = await kn.create_monitor({
                     "name": f"{comp['name']} pricing", "type": "page",
                     "page": {"url": f"https://{host}/pricing", "watch_for": "price changes and new or removed plans"},
-                    "schedule": {"type": "interval", "value": "1d"}, "metadata": {"claus_run": run_id}})
+                    "schedule": {"type": "interval", "value": "1d"}, "metadata": {"claus_run": run_id, "subscriber": sub}})
                 news = await kn.create_monitor({
                     "name": f"{comp['name']} moves", "type": "search",
                     "search": {"query": f"{comp['name']} launches, pricing changes, funding, hiring or layoffs",
                                "max_results": 10},
-                    "schedule": {"type": "interval", "value": "1d"}, "metadata": {"claus_run": run_id}})
+                    "schedule": {"type": "interval", "value": "1d"}, "metadata": {"claus_run": run_id, "subscriber": sub}})
                 watch_data["monitors"] += [
                     {"id": page["id"], "kind": "page", "company": comp["name"], "url": f"https://{host}/pricing"},
                     {"id": news["id"], "kind": "search", "company": comp["name"]}]
     except KeenableError as exc:
         raise HTTPException(502, plain(exc)) from exc
-    await store.save(settings.data_dir, "watches", run_id, watch_data)
+    await store.save(settings.data_dir, "watches", f"{run_id}.{sub}", watch_data)
     return watch_data
 
 
-def _watch_data(settings: Settings, run_id: str) -> dict[str, Any]:
-    return store.load(settings.data_dir, "watches", run_id) or {"run_id": run_id, "monitors": [], "paid": False}
+def _watch_data(settings: Settings, run_id: str, sub: str) -> dict[str, Any]:
+    return store.load(settings.data_dir, "watches", f"{run_id}.{sub}") or {"run_id": run_id, "monitors": []}
+
+
+def _account(settings: Settings, sub: str) -> dict[str, Any]:
+    """The subscriber's Watch plan: paid once through CREEM, it covers every report they watch."""
+    return store.load(settings.data_dir, "subscribers", sub) or {"paid": False}
 
 
 def _price() -> str:
@@ -371,21 +387,20 @@ def _price() -> str:
 
 
 @app.post("/api/watch")
-async def watch(req: WatchRequest, settings: SettingsDep) -> dict[str, Any]:
+async def watch(req: WatchRequest, settings: SettingsDep, sub: SubscriberDep) -> dict[str, Any]:
     """Watch is Precedent's paid plan. Without a paid CREEM checkout it returns one to pay;
     once paid, the monitors start. Without CREEM configured (local dev) it starts free."""
     if not settings.keenable_live:
         raise HTTPException(409, "Watching isn't switched on here: this copy runs recorded reports only")
-    watch_data = _watch_data(settings, req.run_id)
-    if watch_data.get("paid") or not settings.creem_live:
-        return {"started": True, **(await _start_watch(settings, req.run_id))}
+    if _account(settings, sub).get("paid") or not settings.creem_live:
+        return {"started": True, **(await _start_watch(settings, req.run_id, sub))}
     if not store.load_run(settings.data_dir, req.run_id):
         raise HTTPException(404, "No such run")
     try:
         async with Creem(settings) as creem:
             checkout = await creem.create_checkout(
                 product_id=await _watch_product(settings, creem), request_id=f"{req.run_id}-watch-{secrets.token_hex(2)}",
-                metadata={"claus_run": req.run_id, "kind": "watch"}, success_url=_back_url(settings, req.run_id, "watch"))
+                metadata={"claus_run": req.run_id, "kind": "watch", "subscriber": sub}, success_url=_back_url(settings, req.run_id, "watch"))
     except CreemError as exc:
         raise HTTPException(502, plain_creem(exc)) from exc
     return {"started": False, "pay_url": checkout.get("checkout_url"), "price": _price()}
@@ -397,7 +412,7 @@ class VerifyRequest(BaseModel):
 
 
 @app.post("/api/watch/verify")
-async def verify_watch(req: VerifyRequest, settings: SettingsDep) -> dict[str, Any]:
+async def verify_watch(req: VerifyRequest, settings: SettingsDep, sub: SubscriberDep) -> dict[str, Any]:
     """Back from CREEM: ask CREEM itself whether this checkout was paid (works without a public
     webhook URL), and only then start the monitors."""
     if not settings.creem_live:
@@ -413,24 +428,26 @@ async def verify_watch(req: VerifyRequest, settings: SettingsDep) -> dict[str, A
     if checkout.get("status") != "completed" or product_id != watch_product \
             or (checkout.get("metadata") or {}).get("claus_run") != req.run_id:
         raise HTTPException(402, "CREEM hasn't confirmed this payment")
-    watch_data = _watch_data(settings, req.run_id)
+    if (checkout.get("metadata") or {}).get("subscriber") != sub:
+        # Someone else's checkout: a paid link opened in another browser doesn't unlock Watch there
+        raise HTTPException(403, "This payment was made in another browser. Open Watch there, or subscribe here.")
     customer, subscription = checkout.get("customer"), checkout.get("subscription")
-    watch_data.update(paid=True, checkout_id=req.checkout_id,
-                      customer_id=customer.get("id") if isinstance(customer, dict) else customer,
-                      subscription_id=subscription.get("id") if isinstance(subscription, dict) else subscription)
-    await store.save(settings.data_dir, "watches", req.run_id, watch_data)
-    return {"started": True, **(await _start_watch(settings, req.run_id))}
+    await store.save(settings.data_dir, "subscribers", sub, {
+        "paid": True, "checkout_id": req.checkout_id,
+        "customer_id": customer.get("id") if isinstance(customer, dict) else customer,
+        "subscription_id": subscription.get("id") if isinstance(subscription, dict) else subscription})
+    return {"started": True, **(await _start_watch(settings, req.run_id, sub))}
 
 
 @app.get("/api/watch/{run_id}/portal")
-async def watch_portal(run_id: str, settings: SettingsDep) -> dict[str, Any]:
+async def watch_portal(run_id: str, settings: SettingsDep, sub: SubscriberDep) -> dict[str, Any]:
     """CREEM's customer portal, where the subscriber manages or cancels Watch."""
-    watch_data = _watch_data(settings, run_id)
-    if not watch_data.get("customer_id") or not settings.creem_live:
-        raise HTTPException(404, "No subscription for this report")
+    account = _account(settings, sub)
+    if not account.get("customer_id") or not settings.creem_live:
+        raise HTTPException(404, "No subscription in this browser")
     try:
         async with Creem(settings) as creem:
-            return {"url": await creem.billing_portal(watch_data["customer_id"])}
+            return {"url": await creem.billing_portal(account["customer_id"])}
     except CreemError as exc:
         raise HTTPException(502, plain_creem(exc)) from exc
 
@@ -454,9 +471,9 @@ async def _feed(settings: Settings, watch_data: dict[str, Any]) -> list[dict[str
 
 
 @app.get("/api/watch/{run_id}")
-async def watch_feed(run_id: str, settings: SettingsDep) -> dict[str, Any]:
-    watch_data = _watch_data(settings, run_id)
-    base = {"paid": bool(watch_data.get("paid")), "price": _price(), "subscribed": bool(watch_data.get("customer_id"))}
+async def watch_feed(run_id: str, settings: SettingsDep, sub: SubscriberDep) -> dict[str, Any]:
+    watch_data, account = _watch_data(settings, run_id, sub), _account(settings, sub)
+    base = {"paid": bool(account.get("paid")), "price": _price(), "subscribed": bool(account.get("customer_id"))}
     if not watch_data["monitors"]:
         return {**base, "watching": False, "items": []}
     items = await _feed(settings, watch_data)
@@ -465,10 +482,10 @@ async def watch_feed(run_id: str, settings: SettingsDep) -> dict[str, Any]:
 
 
 @app.get("/api/watch/{run_id}/briefing")
-async def watch_briefing(run_id: str, settings: SettingsDep) -> dict[str, Any]:
+async def watch_briefing(run_id: str, settings: SettingsDep, sub: SubscriberDep) -> dict[str, Any]:
     """Claude reads what the monitors found and says what it means for this founder.
     Cached per set of findings, so the briefing is written once per change."""
-    watch_data = store.load(settings.data_dir, "watches", run_id)
+    watch_data = store.load(settings.data_dir, "watches", f"{run_id}.{sub}")
     data = store.load_run(settings.data_dir, run_id)
     if not watch_data or not data or not watch_data.get("monitors"):
         return {"briefing": None}
@@ -484,7 +501,7 @@ async def watch_briefing(run_id: str, settings: SettingsDep) -> dict[str, Any]:
     result = await agent.brief(claude, data["events"], items)
     briefing = result.model_dump() if result else None
     watch_data["briefing"] = {"key": key, "data": briefing}
-    await store.save(settings.data_dir, "watches", run_id, watch_data)
+    await store.save(settings.data_dir, "watches", f"{run_id}.{sub}", watch_data)
     return {"briefing": briefing}
 
 

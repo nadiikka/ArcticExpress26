@@ -81,12 +81,32 @@ def test_report_context_keeps_only_cited_sources():
     assert [s["id"] for s in ctx["sources"]] == ["E1"]
 
 
+ALICE = {"X-Precedent-Subscriber": "a" * 32}
+BOB = {"X-Precedent-Subscriber": "b" * 32}
+
+
 def test_watch_is_paid_and_checked_with_creem(client):
     # Paying is confirmed by asking CREEM, so without CREEM nothing can be marked paid
-    res = client.post("/api/watch/verify", json={"run_id": "run-0123456789", "checkout_id": "ch_123"})
+    res = client.post("/api/watch/verify", json={"run_id": "run-0123456789", "checkout_id": "ch_123"}, headers=ALICE)
     assert res.status_code == 409
-    feed = client.get("/api/watch/run-0123456789").json()
+    feed = client.get("/api/watch/run-0123456789", headers=ALICE).json()
     assert feed["watching"] is False and feed["paid"] is False and feed["price"] == "€19/month"
+
+
+def test_watch_needs_a_subscriber(client):
+    assert client.get("/api/watch/run-0123456789").status_code == 400
+    assert client.get("/api/watch/run-0123456789", headers={"X-Precedent-Subscriber": "../etc"}).status_code == 400
+
+
+def test_watch_is_paid_per_browser_not_per_report(client, tmp_path):
+    # Alice paid; Bob (another browser or a private window) opens the same report and isn't paid
+    import asyncio
+    asyncio.run(store.save(tmp_path, "subscribers", "a" * 32, {"paid": True, "customer_id": "cust_1"}))
+    asyncio.run(store.save(tmp_path, "watches", f"run-0123456789.{'a' * 32}",
+                           {"run_id": "run-0123456789", "monitors": []}))
+    assert client.get("/api/watch/run-0123456789", headers=ALICE).json()["paid"] is True
+    bob = client.get("/api/watch/run-0123456789", headers=BOB).json()
+    assert bob["paid"] is False and bob["subscribed"] is False and bob["watching"] is False
 
 
 def test_no_moves_tracked_without_a_store(client):
