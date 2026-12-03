@@ -17,6 +17,7 @@ from .analysis import analyse
 from .audit import check_citations, check_live, check_recommendations
 from .backtest import what_happened
 from .config import Settings
+from . import store
 from .creem import Creem, CreemError
 from .evidence import Ledger
 from .extract import claude_tiers, heuristic_tiers
@@ -134,7 +135,7 @@ async def run(settings: Settings, draft: dict[str, Any], competitors: list[dict[
 
         # Your sales from CREEM
         yield step("sales", "start", "Reading your sales in CREEM", "Now your own numbers.")
-        sales, creem_usage = await _sales(settings, moves, today)
+        sales, creem_usage = await _sales(settings, moves, today, draft["url"])
         yield {"type": "sales", **sales}
         yield step("sales", "done", sales["note"])
 
@@ -191,20 +192,26 @@ async def _live_tiers(kn: Keenable, claude, competitors: list[dict[str, Any]], l
     return out
 
 
-async def _sales(settings: Settings, moves: list[dict[str, Any]], today: date) -> tuple[dict[str, Any], dict[str, int]]:
+async def _sales(settings: Settings, moves: list[dict[str, Any]], today: date,
+                 url: str) -> tuple[dict[str, Any], dict[str, int]]:
     if not settings.creem_live:
         return {"connected": False, "note": "CREEM not connected", "daily": {}}, {}
     try:
         async with Creem(settings) as creem:
             transactions = await creem.transactions(product_id=settings.creem_product_id or None)
             products = await creem.products()
+            skip = {p.get("id") for p in products if p.get("name") == "Precedent Watch"} |                 store.products_made_for_others(settings.data_dir, url)
+            # A transaction doesn't name its product, so ask CREEM for the ones to leave out
+            skipped = {t.get("id") for pid in skip for t in await creem.transactions(product_id=pid, pages=2)}
             usage = dict(creem.usage)
     except CreemError:
         return {"connected": False, "note": "CREEM didn't answer", "daily": {}}, {}
-    # The founder's own plans, read from their store (not Precedent's Watch plan)
+    # The founder's own plans and sales. Not Precedent's Watch plan, and not plans Precedent
+    # started for another company's report (one test store can serve several demo reports).
     plans = [{"name": p.get("name"), "price": round((p.get("price") or 0) / 100, 2), "currency": p.get("currency"),
               "billing": p.get("billing_period") if p.get("billing_type") == "recurring" else "one-time"}
-             for p in products if p.get("name") != "Precedent Watch" and p.get("status", "active") == "active"]
+             for p in products if p.get("id") not in skip and p.get("status", "active") == "active"]
+    transactions = [t for t in transactions if t.get("id") not in skipped]
     store_note = f"{len(plans)} plans in your store" if plans else "no plans in your store yet"
     revenue = {d: v for d, v in daily_revenue(transactions).items() if d <= today.isoformat()}
     if not revenue:

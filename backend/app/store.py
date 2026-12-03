@@ -87,3 +87,17 @@ async def save_meta(data_dir: Path, meta: dict[str, Any]) -> None:
     async with _lock:
         data_dir.mkdir(parents=True, exist_ok=True)
         (data_dir / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+
+
+def products_made_for_others(data_dir: Path, url: str) -> set[str]:
+    """CREEM products Precedent created from reports about a different company than `url`."""
+    def host(u: str) -> str:
+        return u.split("://")[-1].split("/")[0].removeprefix("www.").lower()
+    out: set[str] = set()
+    for path in _dir(data_dir, "actions").glob("run-*.json"):
+        run = load_run(data_dir, path.stem)
+        start = next((e for e in (run or {}).get("events", []) if e.get("type") == "start"), {})
+        if start and host(start.get("url", "")) != host(url):
+            items = json.loads(path.read_text(encoding="utf-8")).get("items", [])
+            out |= {i["product_id"] for i in items if i.get("kind") != "discount" and i.get("product_id")}
+    return out

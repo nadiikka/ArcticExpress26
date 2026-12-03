@@ -14,7 +14,7 @@ import asyncio
 import hashlib
 import json
 import secrets
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -265,6 +265,13 @@ async def act(req: ActRequest, settings: SettingsDep) -> dict[str, Any]:
                                 "discount_percent": rec.get("discount_percent"), "monthly_price": rec.get("monthly_price")})
 
 
+def _day_of(created: Any) -> str:
+    """CREEM timestamps arrive as epoch milliseconds or ISO strings."""
+    if isinstance(created, (int, float)):
+        return datetime.fromtimestamp(created / (1000 if created > 1e11 else 1)).date().isoformat()
+    return str(created or "")[:10]
+
+
 @app.get("/api/actions/{run_id}")
 async def my_moves(run_id: str, settings: SettingsDep) -> dict[str, Any]:
     """The founder's own moves, started from this report, with how each is doing in CREEM:
@@ -283,7 +290,7 @@ async def my_moves(run_id: str, settings: SettingsDep) -> dict[str, Any]:
                     row["redeemed"] = (await creem.discount(item["discount_id"])).get("redeem_count", 0)
                 paid = [t for t in await creem.transactions(product_id=item["product_id"], pages=2)
                         if t.get("status") in (None, "paid", "succeeded", "completed")
-                        and (t.get("created_at") or "")[:10] >= item["created"]
+                        and _day_of(t.get("created_at")) >= item["created"]
                         and (item["kind"] != "discount" or t.get("discount_amount"))]
                 row["orders"] = len(paid)
                 row["revenue"] = round(sum(float(t.get("amount_paid") or t.get("amount") or 0) for t in paid) / 100, 2)
