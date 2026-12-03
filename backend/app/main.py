@@ -170,14 +170,19 @@ async def start_run(req: RunRequest, settings: SettingsDep) -> StreamingResponse
                 event["t"] = round(asyncio.get_running_loop().time(), 2)
                 events.append(event)
                 run_id = event.get("run_id", run_id)
+                if event.get("type") == "start":
+                    # Saved as soon as it has an id, so Watch and actions find the run while it's
+                    # still going, and a browser that leaves mid-run still leaves a report behind
+                    await store.save(settings.data_dir, "runs", run_id, {"run_id": run_id, "events": events})
                 yield _sse(event)
         except Exception:  # noqa: BLE001 - log it here, tell the founder plainly
             log.exception("run failed")
             error = {"type": "error", "message": "Something went wrong while reading your market. Please try again."}
             events.append(error)
             yield _sse(error)
-        if run_id:
-            await store.save(settings.data_dir, "runs", run_id, {"run_id": run_id, "events": events})
+        finally:
+            if run_id:
+                store.save_now(settings.data_dir, "runs", run_id, {"run_id": run_id, "events": events})
 
     return StreamingResponse(stream(), media_type="text/event-stream", headers=SSE_HEADERS)
 

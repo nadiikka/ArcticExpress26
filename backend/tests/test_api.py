@@ -117,3 +117,24 @@ def test_time_machine_dates_carry_a_zone():
     from app.keenable import _rfc3339
     assert _rfc3339("2026-01-20") == "2026-01-20T00:00:00Z"
     assert _rfc3339("2026-01-20T10:00:00Z") == "2026-01-20T10:00:00Z"
+
+
+def test_a_run_is_saved_from_its_start_so_watch_finds_it_mid_run(client, tmp_path, monkeypatch):
+    """Watch and actions need the run while it's still going, and a browser that leaves
+    mid-run (to pay, or by closing the tab) must still leave its report behind."""
+    import app.main as main
+    seen = {}
+
+    async def fake_run(settings, draft, competitors, question, as_of):
+        yield {"type": "start", "run_id": "run-0123456789", "competitors": competitors}
+        seen["mid_run"] = store.load_run(tmp_path, "run-0123456789")
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(main, "run", fake_run)
+    draft_id = "draft-0123456789"
+    store.save_now(tmp_path, "drafts", draft_id, {"url": "https://example.com"})
+    with client.stream("POST", "/api/run", json={"draft_id": draft_id, "competitors": [{"name": "A", "url": "https://a.com"}]}) as res:
+        types = [json.loads(line[6:])["type"] for line in res.iter_lines() if line.startswith("data: ")]
+    assert types == ["start", "error"]
+    assert seen["mid_run"]["events"][0]["type"] == "start"
+    assert [e["type"] for e in store.load_run(tmp_path, "run-0123456789")["events"]] == ["start", "error"]

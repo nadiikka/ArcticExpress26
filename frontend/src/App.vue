@@ -382,7 +382,10 @@ const doneNotes = computed(() => Object.fromEntries(Object.entries(r.steps).filt
 
     <div v-else-if="tab === 'evidence'" class="pane"><Evidence :items="r.evidence" :used="usedEvidence" /></div>
 
-    <div v-else-if="tab === 'watch'" class="pane"><Watch :run-id="r.runId" :competitors="r.competitors" :checkout-id="returnCheckout" @verified="returnCheckout = ''" /></div>
+    <div v-else-if="tab === 'watch'" class="pane">
+      <Watch v-if="r.done && r.runId" :run-id="r.runId" :competitors="r.competitors" :checkout-id="returnCheckout" @verified="returnCheckout = ''" />
+      <p v-else class="mono">Watch opens when the report is finished: paying now would leave this page and stop the run.</p>
+    </div>
 
   </section>
 

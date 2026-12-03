@@ -25,7 +25,13 @@ def _dir(data_dir: Path, kind: str) -> Path:
 
 async def save(data_dir: Path, kind: str, item_id: str, payload: dict[str, Any]) -> None:
     async with _lock:
-        (_dir(data_dir, kind) / f"{item_id}.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        save_now(data_dir, kind, item_id, payload)
+
+
+def save_now(data_dir: Path, kind: str, item_id: str, payload: dict[str, Any]) -> None:
+    """Write without waiting for the lock: for cleanup that must run even when the task is
+    being cancelled (a browser that closed mid-run)."""
+    (_dir(data_dir, kind) / f"{item_id}.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
 
 def load(data_dir: Path, kind: str, item_id: str) -> dict[str, Any] | None:
