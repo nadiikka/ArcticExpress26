@@ -1,0 +1,157 @@
+:root {
+  --night: #0a1626;
+  --night-2: #12263d;
+  --night-3: #1b3554;
+  --paper: #f3ead6;
+  --paper-2: #e8dbbd;
+  --rule: #d4c39e;
+  --ink: #231d17;
+  --ink-soft: #64564a;
+  --wax: #b8322a;
+  --wax-deep: #8a221c;
+  --pine: #1f5a45;
+  --pine-soft: #d7e6d9;
+  --gold: #d6a645;
+  --gold-soft: #f2dfae;
+  --frost: #9fc2d8;
+  --snow: #f7fbff;
+
+  --display: 'Gloock', 'Times New Roman', serif;
+  --body: 'Newsreader', Georgia, serif;
+  --mono: 'Spline Sans Mono', ui-monospace, monospace;
+
+  --ease: cubic-bezier(.2, .8, .2, 1);
+}
+
+* { box-sizing: border-box; }
+
+html, body { margin: 0; overflow-x: hidden; }
+
+body {
+  font-family: var(--body);
+  font-size: 18px;
+  line-height: 1.55;
+  color: var(--snow);
+  background:
+    radial-gradient(1200px 600px at 80% -10%, #23466e55, transparent 60%),
+    radial-gradient(900px 500px at 10% 10%, #1f5a4540, transparent 60%),
+    linear-gradient(180deg, var(--night) 0%, #0d1d31 55%, #0b1828 100%);
+  background-attachment: fixed;
+  min-height: 100vh;
+}
+
+/* A field of stars: three layers of tiny radial dots at different spacings. */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    radial-gradient(1px 1px at 20px 30px, #fff9 50%, transparent 51%),
+    radial-gradient(1px 1px at 140px 90px, #fff6 50%, transparent 51%),
+    radial-gradient(1.5px 1.5px at 260px 40px, #ffe9b8aa 50%, transparent 51%);
+  background-size: 300px 160px, 220px 200px, 410px 260px;
+  opacity: .7;
+  z-index: 0;
+}
+
+/* Snow: two layers of dots drifting down at different speeds. */
+.snow, .snow::after {
+  position: fixed;
+  inset: -200px 0 0 0;
+  pointer-events: none;
+  background-image:
+    radial-gradient(2px 2px at 30px 40px, #fff 50%, transparent 51%),
+    radial-gradient(1.5px 1.5px at 120px 160px, #fffc 50%, transparent 51%),
+    radial-gradient(2.5px 2.5px at 210px 90px, #ffffffd0 50%, transparent 51%);
+  background-size: 240px 220px;
+  animation: snowfall 18s linear infinite;
+  opacity: .55;
+  z-index: 1;
+}
+.snow::after {
+  content: '';
+  background-size: 330px 300px;
+  animation-duration: 28s;
+  opacity: .4;
+}
+@keyframes snowfall { to { transform: translateY(220px); } }
+
+#app { position: relative; z-index: 2; }
+
+h1, h2, h3 { font-family: var(--display); font-weight: 400; margin: 0; letter-spacing: .01em; }
+
+.mono { font-family: var(--mono); font-size: .82em; letter-spacing: -.01em; }
+
+button {
+  font: inherit;
+  cursor: pointer;
+}
+
+a { color: inherit; }
+
+/* One orchestrated entrance: everything with .rise lifts in, staggered by --d. */
+.rise {
+  opacity: 0;
+  transform: translateY(18px);
+  animation: rise .9s var(--ease) forwards;
+  animation-delay: calc(var(--d, 0) * 90ms + 120ms);
+}
+@keyframes rise { to { opacity: 1; transform: none; } }
+
+/* Paper: a ledger sheet with faint rules and a perforated top edge. */
+.paper {
+  position: relative;
+  color: var(--ink);
+  background:
+    repeating-linear-gradient(180deg, transparent 0 31px, var(--rule) 31px 32px),
+    linear-gradient(180deg, var(--paper), var(--paper-2));
+  border-radius: 3px 3px 6px 6px;
+  box-shadow: 0 1px 0 #fff8 inset, 0 30px 60px -30px #000c, 0 8px 18px -10px #0009;
+}
+.paper::before {
+  content: '';
+  position: absolute;
+  left: 0; right: 0; top: -7px;
+  height: 14px;
+  background: radial-gradient(circle at 7px 7px, transparent 4px, var(--paper) 4.5px) repeat-x;
+  background-size: 14px 14px;
+}
+
+.stamp {
+  display: inline-block;
+  font-family: var(--display);
+  font-size: 15px;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  padding: 2px 10px;
+  border: 2.5px solid currentColor;
+  border-radius: 4px;
+  transform: rotate(-6deg);
+  mix-blend-mode: multiply;
+  opacity: .88;
+}
+.stamp.nice { color: var(--pine); }
+.stamp.naughty { color: var(--wax); }
+.stamp.too_recent { color: var(--ink-soft); }
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--gold-soft);
+  color: #6b4d12;
+  text-decoration: none;
+  border: 1px solid #e3c77f;
+  transition: transform .2s var(--ease), background .2s;
+}
+.chip:hover { transform: translateY(-1px); background: #f7e8c0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .rise { animation: none; opacity: 1; transform: none; }
+  .snow, .snow::after { animation: none; }
+}
