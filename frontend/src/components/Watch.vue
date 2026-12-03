@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 import { watch as startWatch, watchFeed } from '../api.js'
 
 const props = defineProps({ runId: String, competitors: Array })
+const LABEL = { baseline: 'pricing page baseline saved: changes from here are reported', page: 'pricing page changed', search: 'news' }
 const feed = ref(null)
 const busy = ref(false)
 const error = ref('')
@@ -42,8 +43,8 @@ onMounted(load)
     <p v-if="error" class="err">{{ error }}</p>
     <ol v-if="feed?.watching" class="items">
       <li v-for="(i, n) in feed.items" :key="n">
-        <span class="mono">{{ i.company }} · {{ i.kind === 'page' ? 'pricing page changed' : 'news' }}</span>
-        <a :href="i.url" target="_blank" rel="noopener">{{ i.title }}</a>
+        <span class="mono">{{ i.company }} · {{ LABEL[i.kind] }}<template v-if="i.when"> · {{ i.when.slice(0, 10) }}</template></span>
+        <a v-if="i.url" :href="i.url" target="_blank" rel="noopener">{{ i.title }}</a><span v-else class="t">{{ i.title }}</span>
         <p v-if="i.summary">{{ i.summary }}</p>
       </li>
       <li v-if="!feed.items.length" class="empty">Nothing new yet. A new monitor only sees pages crawled after it starts,
@@ -65,7 +66,7 @@ p { margin: 6px 0; }
 .items { list-style: none; padding: 0; margin: 14px 0 0; }
 .items li { padding: 10px 0; border-top: 1px solid var(--rule); display: grid; gap: 2px; }
 .items .mono { color: var(--ink-soft); }
-.items a { font-family: var(--display); font-size: 17px; }
+.items a, .items .t { font-family: var(--display); font-size: 17px; }
 .empty { color: var(--ink-soft); }
 .link { background: none; border: 0; padding: 0; color: var(--wax); text-decoration: underline; }
 @media (max-width: 700px) { .pitch { grid-template-columns: 1fr; } .cta { justify-items: start; } }

@@ -202,7 +202,7 @@ async def watch(req: WatchRequest, settings: SettingsDep) -> dict[str, Any]:
                     "search": {"query": f"{comp['name']} launches, pricing changes, funding, hiring or layoffs",
                                "max_results": 10},
                     "schedule": {"type": "interval", "value": "1d"}, "metadata": {"claus_run": req.run_id}})
-                monitors += [{"id": page["id"], "kind": "page", "company": comp["name"]},
+                monitors += [{"id": page["id"], "kind": "page", "company": comp["name"], "url": f"https://{host}/pricing"},
                              {"id": news["id"], "kind": "search", "company": comp["name"]}]
     except KeenableError as exc:
         raise HTTPException(502, str(exc)) from exc
@@ -231,9 +231,13 @@ async def watch_feed(run_id: str, settings: SettingsDep) -> dict[str, Any]:
         for m in watch_data["monitors"]:
             try:
                 for r in (await kn.monitor_feed(m["id"], m["kind"]))[:5]:
-                    items.append({"company": m["company"], "kind": m["kind"], "url": r.get("url"),
-                                  "title": r.get("title") or r.get("summary") or "Page changed",
-                                  "summary": r.get("summary") or "", "when": r.get("matched_at") or r.get("captured_at")
+                    # A page monitor's first version is the baseline, not a change
+                    baseline = m["kind"] == "page" and not r.get("diff") and str(r.get("version")) == "1"
+                    kind = "baseline" if baseline else m["kind"]
+                    items.append({"company": m["company"], "kind": kind,
+                                  "url": r.get("url") or m.get("url"),
+                                  "title": r.get("title") or "Pricing page",
+                                  "summary": r.get("summary") or "", "when": r.get("matched_at") or r.get("fetched_at")
                                   or r.get("created_at")})
             except KeenableError:
                 continue
