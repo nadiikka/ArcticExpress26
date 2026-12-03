@@ -55,13 +55,13 @@ const citeKind = (id) => (id.startsWith('M') ? 'move' : 'cite')
 <style scoped>
 .scen { display: grid; grid-template-columns: minmax(260px, 340px) 1fr; gap: 22px; align-items: start; }
 .drivers { padding: 20px 22px; }
-.drivers h3 { font-size: 24px; }
+.drivers h3 { font-size: 18px; }
 .sub { color: var(--ink-soft); font-size: 15px; margin: 4px 0 8px; }
 ol { list-style: none; padding: 0; margin: 0; }
 li { padding: 10px 0; border-top: 1px solid var(--rule); font-size: 15px; }
 li.axis .name::before { content: 'axis · '; font-family: var(--mono); font-size: 11px; color: var(--wax); }
 .row { display: flex; justify-content: space-between; gap: 8px; }
-.name { font-family: var(--display); font-size: 17px; }
+.name { font-weight: 600; font-size: 15px; }
 .area { color: var(--ink-soft); }
 .meters { display: flex; gap: 8px; align-items: center; color: var(--ink-soft); margin: 2px 0; }
 .pips { display: inline-flex; gap: 2px; }
@@ -79,8 +79,8 @@ li .chip { margin-left: 3px; }
 .quad.high_high { border-top-color: var(--gold); }
 .quad.hit { outline: 3px solid var(--pine); }
 .quad header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
-h4 { font-family: var(--display); font-weight: 400; font-size: 20px; margin: 0; }
-.p { font-family: var(--display); font-size: 26px; color: var(--wax); }
+h4 { font-weight: 600; font-size: 16px; margin: 0; }
+.p { font-size: 20px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
 .quad p { margin: 6px 0 0; }
 .todo b { font-weight: 500; }
 .signs { color: var(--ink-soft); }

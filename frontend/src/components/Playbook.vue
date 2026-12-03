@@ -25,7 +25,7 @@ const emit = defineEmits(['move'])
 .playbook { padding: 20px 26px; }
 .sub { color: var(--ink-soft); margin: 0 0 12px; font-size: 16px; }
 .row { display: grid; grid-template-columns: 180px 1fr 130px; gap: 6px 16px; align-items: center; padding: 10px 0; border-top: 1px solid var(--rule); }
-.label { font-family: var(--display); font-size: 18px; display: flex; gap: 8px; align-items: center; }
+.label { font-weight: 600; font-size: 15px; display: flex; gap: 8px; align-items: center; }
 .track { position: relative; height: 16px; background: #0000000f; border-radius: 8px; }
 .range { position: absolute; top: 3px; bottom: 3px; background: color-mix(in srgb, var(--c) 45%, transparent); border-radius: 6px; }
 .point { position: absolute; top: -3px; width: 3px; height: 22px; background: var(--ink); transform: translateX(-1px); }

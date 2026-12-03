@@ -59,13 +59,13 @@ async function start(i) {
 <style scoped>
 .recs { display: grid; gap: 18px; }
 .rec { display: grid; grid-template-columns: 56px 1fr; gap: 6px; padding: 22px 26px 20px 14px; }
-.rank { font-family: var(--display); font-size: 44px; line-height: 1; color: var(--gold); text-align: center; }
-h3 { font-size: 25px; }
+.rank { font-size: 28px; font-weight: 600; line-height: 1.1; color: var(--ink-soft); text-align: center; }
+h3 { font-size: 19px; }
 p { margin: 6px 0; }
 .cites { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; color: var(--ink-soft); }
 dl { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 10px 0; }
-dt { font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-soft); }
-dd { margin: 0; font-size: 16px; }
+dt { font-size: 12px; font-weight: 500; color: var(--ink-soft); }
+dd { margin: 0; font-size: 15px; }
 footer { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
 footer .btn { margin-left: auto; font-size: 16px; padding: 9px 16px; text-decoration: none; }
 .btn.ghost.dark { color: var(--night); }

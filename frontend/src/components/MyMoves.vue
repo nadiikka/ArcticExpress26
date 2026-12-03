@@ -46,7 +46,7 @@ defineExpose({ load })
 <style scoped>
 .mine { padding: 18px 24px; }
 .top { display: flex; justify-content: space-between; align-items: baseline; }
-h3 { font-size: 24px; }
+h3 { font-size: 18px; }
 h3 .mono { font-size: 12px; color: var(--ink-soft); }
 ul { list-style: none; padding: 0; margin: 8px 0 0; }
 li { display: grid; grid-template-columns: 40px 1fr auto; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--rule); }

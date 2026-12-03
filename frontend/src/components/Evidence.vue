@@ -32,8 +32,8 @@ const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, '') } c
 ol { list-style: none; padding: 0; margin: 8px 0 0; }
 li { display: grid; grid-template-columns: 52px 1fr; gap: 8px; padding: 10px 6px; border-top: 1px solid var(--rule); border-radius: 4px; }
 .id { color: #6b4d12; font-weight: 500; padding-top: 3px; }
-.title { font-family: var(--display); font-size: 17px; text-decoration: none; }
+.title { font-weight: 500; font-size: 15px; text-decoration: none; }
 .title:hover { text-decoration: underline; }
 .meta { color: var(--ink-soft); margin: 2px 0; }
-.snip { margin: 2px 0 0; font-size: 15px; color: #3d342b; }
+.snip { margin: 2px 0 0; font-size: 14px; color: #4b5563; }
 </style>

@@ -32,11 +32,11 @@ header { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
 .id { color: #23476b; font-weight: 500; }
 .kind { display: inline-flex; gap: 6px; align-items: center; color: var(--ink-soft); }
 .when { color: var(--ink-soft); }
-.co { font-family: var(--display); font-size: 16px; margin-left: auto; }
-h3 { font-size: 21px; margin: 4px 0 2px; }
+.co { font-weight: 600; font-size: 14px; margin-left: auto; }
+h3 { font-size: 17px; margin: 4px 0 2px; }
 .detail { margin: 0; }
 .detail .chip, .next .chip { margin-left: 4px; }
-.next { margin: 6px 0 0; padding: 6px 10px; border-left: 3px solid; background: #ffffff55; }
+.next { margin: 6px 0 0; padding: 6px 10px; border-left: 3px solid; background: #f9fafb; border-radius: 0 6px 6px 0; }
 .next.good { border-color: var(--pine); }
 .next.bad { border-color: var(--wax); }
 .next.open { border-color: #b5a891; }

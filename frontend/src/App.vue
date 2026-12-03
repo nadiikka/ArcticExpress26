@@ -208,39 +208,37 @@ const doneNotes = computed(() => Object.fromEntries(Object.entries(r.steps).filt
 
 <template>
   <header class="top">
-    <a class="brand" href="/" @click.prevent="restart"><span>P</span>recedent</a>
+    <a class="brand" href="/" @click.prevent="restart"><span class="logo">P</span>Precedent</a>
+    <span class="top-note">Reports free · Watch €19/month</span>
   </header>
 
-  <!-- 1. Start: just a URL -->
+  <!-- 1. Start: one sentence, one input -->
   <section v-if="phase === 'start' || phase === 'reading'" class="hero">
-    <p class="kicker mono rise">Keenable × CREEM · market intelligence for founders</p>
-    <h1 class="rise" style="--d: 1">What your market did,<br /><em>and what happened next.</em></h1>
-    <p class="lede rise" style="--d: 2">Paste your website. Precedent reads two years of your competitors' moves: prices, launches,
-      rounds, hiring. It checks what followed each one, and turns the precedents into scenarios and three moves you can start
-      today. Every claim links to its source.</p>
-    <form class="url rise" style="--d: 3" @submit.prevent="read">
+    <h1 class="rise">What your market did, <span>and what happened next.</span></h1>
+    <p class="lede rise" style="--d: 1">Paste your website. Precedent reads two years of your competitors' moves, checks what
+      followed each one, and gives you three sourced moves to make next.</p>
+    <form class="url rise" style="--d: 2" @submit.prevent="read">
       <input v-model="url" placeholder="yourcompany.com" aria-label="Your website" :disabled="phase === 'reading' || !services.live" />
-      <button class="btn gold" :class="{ busy: phase === 'reading' }" :disabled="phase === 'reading' || !services.live">
+      <button class="btn" :class="{ busy: phase === 'reading' }" :disabled="phase === 'reading' || !services.live">
         <template v-if="phase === 'reading'">Reading<span class="dots"><i>.</i><i>.</i><i>.</i></span></template>
         <template v-else>Read my market</template>
       </button>
     </form>
+    <p v-if="error" class="err" role="alert">{{ error }}</p>
+    <p v-if="!services.live" class="hint rise" style="--d: 3">Live analysis isn't switched on here yet. Try a recorded run below.</p>
     <Rooftops v-if="phase === 'reading'" class="reading-roofs" :stations="READING" :current="READING[readAt].key"
               :done="readDone" :note="READING_SAYS[readAt]" />
-    <p v-if="!services.live" class="hint mono rise" style="--d: 4">Live analysis isn't switched on here yet. Watch one of the recorded runs below.</p>
-    <p v-if="error" class="err">{{ error }}</p>
-    <div v-if="services.recordings?.length" class="recorded rise" style="--d: 4">
-      <span class="mono">or watch a recorded live run:</span>
+    <div v-else-if="services.recordings?.length" class="recorded rise" style="--d: 3">
+      <span>Or open a recorded run:</span>
       <button v-for="rec in services.recordings" :key="rec.run_id" class="rec-btn" @click="watchRecorded(rec)">
         {{ rec.title }}</button>
     </div>
-    <p class="pricing mono rise" style="--d: 4">Reports are free · Watch, daily monitors with briefings: €19/month, paid through CREEM</p>
-    <ol class="how rise" style="--d: 5">
-      <li><b>Search.</b> Keenable finds your competitors and two years of their news.</li>
-      <li><b>Back in time.</b> Keenable Time Machine reads their pricing pages as they stood, month by month.</li>
-      <li><b>What followed.</b> Every move gets an outcome, read only from what was published after it.</li>
-      <li><b>Checked twice.</b> Sources must name the company; today's live pages correct stale history.</li>
-      <li><b>Act.</b> Start the recommended move in your CREEM store, and keep watching them.</li>
+    <ol v-if="phase === 'start'" class="how rise" style="--d: 4">
+      <li><b>Search</b>Keenable finds your competitors and two years of their news.</li>
+      <li><b>Back in time</b>Keenable Time Machine reads their old pricing pages.</li>
+      <li><b>What followed</b>Each move's outcome, from sources dated after it.</li>
+      <li><b>Checked</b>Every source must name the company; live pages fix stale ones.</li>
+      <li><b>Act</b>Start a move in your CREEM store, then keep watching.</li>
     </ol>
   </section>
 
@@ -297,15 +295,14 @@ const doneNotes = computed(() => Object.fromEntries(Object.entries(r.steps).filt
   <section v-else class="report">
     <div class="head">
       <div>
-        <p class="mono muted-l">{{ r.url }} <template v-if="r.asOf">· backtest as of {{ r.asOf }}</template>
+        <p class="muted-l">{{ r.url }} <template v-if="r.asOf">· backtest as of {{ r.asOf }}</template>
           <template v-if="r.replay"> · recorded live run</template></p>
         <h1>{{ r.profile?.name }} <span>vs {{ companies.join(', ') }}</span></h1>
       </div>
       <button class="btn ghost" @click="restart">New analysis</button>
     </div>
 
-    <Rooftops v-if="r.stations.length" :stations="r.stations" :current="r.current" :done="doneNotes"
-              :note="r.done ? '' : claus" />
+    <Rooftops v-if="r.stations.length && !r.done" :stations="r.stations" :current="r.current" :done="doneNotes" :note="claus" />
     <p v-if="error" class="err">{{ error }}</p>
 
     <div v-if="r.moves.length" class="stats rise">
@@ -321,23 +318,27 @@ const doneNotes = computed(() => Object.fromEntries(Object.entries(r.steps).filt
     </nav>
 
     <div v-if="tab === 'overview' && r.moves.length" class="pane">
-      <div v-if="r.analysis" class="summary rise">
-        <p class="claus-says">“{{ r.analysis.claus_says }}”</p>
-        <p>{{ r.analysis.market_summary }}</p>
+      <div v-if="r.analysis" class="summary paper rise">
+        <p class="label">In short</p>
+        <p class="claus-says">{{ r.analysis.claus_says }}</p>
+        <p class="more">{{ r.analysis.market_summary }}</p>
       </div>
+      <template v-if="r.analysis">
+        <h2 class="sec">Three moves for {{ r.profile?.name }}</h2>
+        <Recommendations :recs="r.analysis.recommendations" :run-id="r.runId" :creem="services"
+                         @cite="cite" @move="showMove" @watch="tab = 'watch'" @started="movesKey++" />
+      </template>
+      <p v-else-if="!r.done" class="wait">Scenarios and recommendations come last…</p>
+      <MyMoves v-if="r.done" :key="movesKey" :run-id="r.runId" />
+      <h2 class="sec">What competitors did</h2>
       <div class="paper tl rise">
         <Timeline :moves="r.moves" :companies="companies" :today="r.today" :selected="selected" @select="showMove" />
-        <div class="legend mono">
+        <div class="legend">
           <span v-for="[k, label] in kinds" :key="k"><i class="kind-dot" :style="{ '--c': `var(--k-${k})` }" /> {{ label }}</span>
           <span class="ring good">held / grew</span><span class="ring bad">reversed / trouble</span><span class="ring open">open</span>
         </div>
       </div>
-      <h2 v-if="r.analysis" class="sec">Three moves for {{ r.profile?.name }}</h2>
-      <Recommendations v-if="r.analysis" :recs="r.analysis.recommendations" :run-id="r.runId" :creem="services"
-                       @cite="cite" @move="showMove" @watch="tab = 'watch'" @started="movesKey++" />
-      <MyMoves v-if="r.done" :key="movesKey" :run-id="r.runId" />
-      <p v-else-if="!r.done" class="wait mono">Scenarios and recommendations come last…</p>
-      <div v-if="r.sales" class="sales mono">
+      <div v-if="r.sales" class="sales">
         <template v-if="!r.sales.connected">Your sales: {{ r.sales.note }}.</template>
         <template v-else-if="r.sales.empty">Your CREEM store has no sales yet, so revenue effects aren't shown. Once it does, every move gets "your revenue in the 14 days after".</template>
         <template v-else>Your CREEM sales: {{ r.sales.last_30_days }} in the last 30 days, vs {{ r.sales.previous_30_days }} the 30 before.</template>
@@ -382,112 +383,112 @@ const doneNotes = computed(() => Object.fromEntries(Object.entries(r.steps).filt
 
   </section>
 
-  <footer class="mono">Precedent shows precedents, not prophecies. Every claim links to its source.</footer>
+  <footer>Precedent shows precedents, not prophecies. Every claim links to its source.</footer>
 </template>
 
 <style scoped>
-.top { max-width: 1160px; margin: 0 auto; padding: 22px 28px 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.brand { font-family: var(--display); font-size: 24px; text-decoration: none; color: var(--paper); }
-.brand span { color: var(--gold); }
+.top { max-width: 1120px; margin: 0 auto; padding: 18px 24px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 16px; text-decoration: none; color: var(--ink); }
+.logo { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; background: var(--night); color: #fff; font-size: 14px; }
+.top-note { font-size: 14px; color: var(--ink-soft); }
 
-.hero { max-width: 1160px; margin: 0 auto; padding: 60px 28px 40px; }
-.kicker { color: var(--frost); margin: 0 0 10px; }
-.hero h1 { font-size: clamp(44px, 7vw, 92px); line-height: .98; color: var(--paper); }
-.hero h1 em { color: var(--gold); }
-.lede { max-width: 700px; font-size: 21px; color: #d8e3ee; margin: 22px 0 0; }
-.url { display: flex; gap: 10px; margin-top: 30px; max-width: 640px; }
-.url input { flex: 1; font: inherit; font-size: 22px; padding: 12px 16px; border-radius: 6px; border: 1px solid #ffffff33;
-  background: #ffffff10; color: var(--snow); outline: none; transition: border-color .2s, background .2s; }
-.url input:focus { border-color: var(--gold); background: #ffffff18; }
-.hint { color: var(--frost); }
-.pricing { color: var(--gold-soft); margin-top: 18px; }
-.err { color: #ff9a8a; }
+.hero { max-width: 760px; margin: 0 auto; padding: 72px 24px 48px; text-align: center; }
+.hero h1 { font-size: clamp(34px, 5vw, 52px); line-height: 1.1; letter-spacing: -.03em; }
+.hero h1 span { color: var(--ink-soft); }
+.lede { font-size: 18px; color: #4b5563; margin: 16px auto 0; max-width: 600px; }
+.url { display: flex; gap: 8px; margin: 28px auto 0; max-width: 600px; padding: 6px; background: var(--surface);
+  border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 1px 2px #0000000d, 0 8px 24px -12px #0000001f; }
+.url:focus-within { border-color: #9ca3af; }
+.url input { flex: 1; min-width: 0; font: inherit; font-size: 17px; padding: 10px 12px; border: 0; background: transparent; color: var(--ink); outline: none; }
+.hint { color: var(--ink-soft); font-size: 14px; }
+.err { color: var(--wax); background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 10px 14px; max-width: 600px; margin: 14px auto 0; text-align: left; font-size: 15px; }
 .btn.busy { position: relative; overflow: hidden; opacity: 1; cursor: progress; }
-.btn.busy::after { content: ''; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 20%, #ffffff66 50%, transparent 80%);
+.btn.busy::after { content: ''; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 20%, #ffffff40 50%, transparent 80%);
   transform: translateX(-100%); animation: shimmer 1.4s ease-in-out infinite; }
 @keyframes shimmer { to { transform: translateX(100%); } }
 .dots i { font-style: normal; animation: dot 1.2s infinite; opacity: .2; }
 .dots i:nth-child(2) { animation-delay: .2s; }
 .dots i:nth-child(3) { animation-delay: .4s; }
 @keyframes dot { 30% { opacity: 1; } 60%, 100% { opacity: .2; } }
-.reading-roofs { margin-top: 28px; max-width: 900px; animation: fade-in .5s ease-out; }
-@keyframes fade-in { from { opacity: 0; transform: translateY(10px); } }
-.recorded { margin-top: 18px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; color: var(--frost); }
-.rec-btn { background: #ffffff12; border: 1px solid #ffffff2a; color: var(--paper); border-radius: 99px; padding: 5px 14px; font-size: 15px; transition: background .2s; }
-.rec-btn:hover { background: #ffffff22; }
-.how { list-style: none; padding: 0; margin: 56px 0 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; counter-reset: s; }
-.how li { counter-increment: s; font-size: 15.5px; color: #c9d6e3; border-top: 1px solid var(--line); padding-top: 12px; }
-.how li::before { content: counter(s, decimal-leading-zero); display: block; font-family: var(--mono); font-size: 12px; color: var(--gold); margin-bottom: 4px; }
-.how b { color: var(--paper); font-weight: 500; }
+.reading-roofs { margin: 36px auto 0; max-width: 720px; text-align: left; animation: fade-in .4s ease-out; }
+@keyframes fade-in { from { opacity: 0; transform: translateY(6px); } }
+.recorded { margin-top: 18px; display: flex; gap: 8px; align-items: center; justify-content: center; flex-wrap: wrap; color: var(--ink-soft); font-size: 14px; }
+.rec-btn { background: var(--surface); border: 1px solid var(--line); color: var(--ink); border-radius: 99px; padding: 4px 12px; font-size: 14px; }
+.rec-btn:hover { border-color: #9ca3af; }
+.how { list-style: none; padding: 0; margin: 64px 0 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: 16px; text-align: left; counter-reset: s; }
+.how li { counter-increment: s; font-size: 14px; color: var(--ink-soft); line-height: 1.45; }
+.how li::before { content: counter(s); display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: #e5e7eb; color: var(--ink); font-size: 12px; font-weight: 600; margin-bottom: 8px; }
+.how b { display: block; color: var(--ink); font-weight: 600; margin-bottom: 2px; }
 
-.confirm { max-width: 860px; margin: 30px auto 80px; padding: 0 28px; }
-.card { padding: 28px 34px; }
-.card h2 { font-size: 40px; }
-.card h3 { font-size: 22px; margin-top: 22px; }
+.confirm { max-width: 760px; margin: 24px auto 80px; padding: 0 24px; }
+.card { padding: 28px 32px; }
+.card h2 { font-size: 28px; }
+.card h3 { font-size: 17px; margin-top: 26px; }
 .muted { color: var(--ink-soft); }
-.one { font-size: 20px; margin: 4px 0 10px; }
-.facts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 24px; margin: 0; }
-.facts dt { font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-soft); }
-.facts dd { margin: 0; font-size: 16px; }
+.one { font-size: 17px; margin: 4px 0 14px; color: #374151; }
+.facts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 24px; margin: 0; }
+.facts dt { font-size: 12px; font-weight: 500; color: var(--ink-soft); }
+.facts dd { margin: 0; font-size: 15px; }
 .comps { list-style: none; padding: 0; margin: 8px 0; }
-.comps li { display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; border-top: 1px solid var(--rule); }
-.comps p { margin: 0; font-size: 15px; color: var(--ink-soft); }
-.rm { background: none; border: 0; font-size: 22px; color: var(--ink-soft); align-self: center; }
+.comps li { display: flex; justify-content: space-between; gap: 10px; padding: 10px 0; border-top: 1px solid var(--rule); }
+.comps p { margin: 0; font-size: 14px; color: var(--ink-soft); }
+.rm { background: none; border: 0; font-size: 20px; color: var(--ink-soft); align-self: center; }
 .rm:hover { color: var(--wax); }
 .add { display: flex; gap: 8px; }
-.add input, .qin { flex: 1; font: inherit; padding: 8px 12px; border: 1px solid var(--rule); border-radius: 6px; background: #fff8; }
+.add input, .qin { flex: 1; font: inherit; font-size: 15px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .qin { width: 100%; margin-top: 8px; }
-.btn.ghost.dark { color: var(--night); }
 .qs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-.q { background: #fff8; border: 1px solid var(--rule); border-radius: 99px; padding: 4px 12px; font-size: 15px; color: var(--ink); }
-.q.on { background: var(--night); color: var(--gold-soft); border-color: var(--night); }
-.bt { display: flex; gap: 10px; align-items: flex-start; margin-top: 20px; padding: 12px 14px; background: #fff6; border-radius: 6px; font-size: 16px; }
-.bt input[type='checkbox'] { margin-top: 6px; }
-.bt input[type='date'] { font: inherit; font-size: 14px; }
-.go { display: flex; justify-content: space-between; margin-top: 22px; }
+.q { background: var(--surface); border: 1px solid var(--line); border-radius: 99px; padding: 4px 12px; font-size: 14px; color: var(--ink); }
+.q.on { background: var(--night); color: #fff; border-color: var(--night); }
+.bt { display: flex; gap: 10px; align-items: flex-start; margin-top: 22px; padding: 12px 14px; background: #f9fafb; border: 1px solid var(--line); border-radius: 8px; font-size: 14px; }
+.bt input[type='checkbox'] { margin-top: 4px; }
+.bt input[type='date'] { font: inherit; font-size: 13px; }
+.go { display: flex; justify-content: space-between; margin-top: 24px; }
 
-.report { max-width: 1160px; margin: 0 auto; padding: 26px 28px 60px; }
+.report { max-width: 1120px; margin: 0 auto; padding: 16px 24px 60px; }
 .head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; }
-.head h1 { font-size: clamp(34px, 5vw, 56px); color: var(--paper); }
-.head h1 span { font-family: var(--body); font-style: italic; font-size: .45em; color: var(--frost); }
-.muted-l { color: var(--frost); margin: 0; }
-.btn.ghost { color: var(--paper); }
+.head .btn { white-space: nowrap; flex: none; }
+.head h1 { font-size: clamp(26px, 3.4vw, 34px); letter-spacing: -.02em; }
+.head h1 span { font-weight: 400; font-size: .55em; color: var(--ink-soft); }
+.muted-l { color: var(--ink-soft); margin: 0 0 4px; font-size: 14px; }
 
-.add-err { color: var(--wax); margin: 4px 0 0; font-size: 15px; }
+.add-err { color: var(--wax); margin: 6px 0 0; font-size: 14px; }
 
-.stats { display: flex; gap: 34px; flex-wrap: wrap; margin: 28px 0 0; }
-.stats div { display: grid; }
-.stats b { font-family: var(--display); font-weight: 400; font-size: 40px; color: var(--paper); line-height: 1; }
-.stats span { color: var(--frost); font-size: 15px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin: 24px 0 0; }
+.stats div { display: grid; gap: 2px; padding: 14px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.stats b { font-size: 26px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.stats span { color: var(--ink-soft); font-size: 13px; }
 
-.tabs { display: flex; gap: 4px; margin: 28px 0 18px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-.tabs button { background: none; border: 0; color: var(--frost); padding: 10px 14px; font-size: 17px; border-bottom: 2px solid transparent; margin-bottom: -1px; transition: color .2s; }
-.tabs button:hover { color: var(--paper); }
-.tabs button.on { color: var(--paper); border-bottom-color: var(--gold); }
+.tabs { display: flex; gap: 2px; margin: 24px 0 20px; border-bottom: 1px solid var(--line); flex-wrap: wrap; position: sticky; top: 0; background: var(--bg); z-index: 5; }
+.tabs button { background: none; border: 0; color: var(--ink-soft); padding: 10px 12px; font-size: 15px; font-weight: 500; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.tabs button:hover { color: var(--ink); }
+.tabs button.on { color: var(--ink); border-bottom-color: var(--night); }
 
-.pane { display: grid; gap: 18px; }
-.summary { max-width: 860px; }
-.claus-says { font-family: var(--display); font-size: 28px; line-height: 1.25; color: var(--paper); margin: 0 0 8px; }
-.summary p:last-child { color: #c9d6e3; margin: 0; }
-.tl { padding: 18px 22px 12px; }
-.legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--ink-soft); margin-top: 6px; }
+.pane { display: grid; gap: 16px; }
+.summary { padding: 20px 24px; }
+.label { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-soft); margin: 0 0 6px; }
+.claus-says { font-size: 20px; font-weight: 600; line-height: 1.4; margin: 0 0 8px; }
+.more { color: #4b5563; margin: 0; }
+.tl { padding: 16px 20px 12px; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--ink-soft); margin-top: 6px; font-size: 13px; }
 .legend span { display: inline-flex; gap: 5px; align-items: center; }
-.ring::before { content: ''; width: 10px; height: 10px; border-radius: 50%; border: 2px solid; }
-.ring.good::before { border-color: var(--pine); } .ring.bad::before { border-color: var(--wax); } .ring.open::before { border-color: #9a8c7c; border-style: dashed; }
-.sec { font-size: 34px; color: var(--paper); margin-top: 18px; }
-.wait { color: var(--frost); }
-.sales { color: var(--frost); }
+.ring::before { content: ''; width: 9px; height: 9px; border-radius: 50%; border: 2px solid; }
+.ring.good::before { border-color: var(--pine); } .ring.bad::before { border-color: var(--wax); } .ring.open::before { border-color: #9ca3af; border-style: dashed; }
+.sec { font-size: 20px; margin-top: 12px; }
+.wait { color: var(--ink-soft); }
+.sales { color: var(--ink-soft); font-size: 14px; }
 .filters { display: flex; gap: 6px; flex-wrap: wrap; }
-.filters button { background: #ffffff10; border: 1px solid #ffffff22; color: var(--paper); border-radius: 99px; padding: 3px 12px; font-size: 14px; display: inline-flex; gap: 6px; align-items: center; }
-.filters button.on { background: var(--paper); color: var(--ink); }
-.list { padding: 4px 26px 12px; }
-.hs { padding: 24px 30px; }
-.hs h2 { font-size: 30px; margin: 6px 0; }
+.filters button { background: var(--surface); border: 1px solid var(--line); color: var(--ink); border-radius: 99px; padding: 3px 12px; font-size: 13px; display: inline-flex; gap: 6px; align-items: center; }
+.filters button.on { background: var(--night); color: #fff; border-color: var(--night); }
+.list { padding: 4px 22px 12px; }
+.hs { padding: 24px 28px; }
+.hs h2 { font-size: 22px; margin: 6px 0; }
 .hs ul { list-style: none; padding: 0; }
 .hs li { padding: 10px 0; border-top: 1px solid var(--rule); }
-.verdict { font-family: var(--mono); font-size: 12px; padding: 1px 8px; border-radius: 99px; margin-right: 8px; background: #0000001a; }
-.verdict.paid_off { background: var(--pine); color: #fff; }
-.verdict.would_have_hurt { background: var(--wax); color: #fff; }
-footer { text-align: center; color: #7d8ea3; padding: 20px 0 40px; }
+.verdict { font-size: 12px; font-weight: 500; padding: 1px 8px; border-radius: 99px; margin-right: 8px; background: #f3f4f6; }
+.verdict.paid_off { background: var(--pine-soft); color: var(--pine); }
+.verdict.would_have_hurt { background: #fee2e2; color: var(--wax); }
+footer { text-align: center; color: var(--ink-soft); padding: 24px 0 40px; font-size: 13px; }
 @media (max-width: 900px) { .how { grid-template-columns: 1fr 1fr; } .facts { grid-template-columns: 1fr; } }
+@media (max-width: 560px) { .url { flex-direction: column; } .top-note { display: none; } }
 </style>

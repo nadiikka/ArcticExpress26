@@ -69,7 +69,7 @@ const ring = (o) => ({ held: '#1f6a50', grew: '#1f6a50', reversed: '#b8322a', st
 .tick { stroke: #0000001a; stroke-dasharray: 2 4; }
 .tick-label { font-family: var(--mono); font-size: 12px; fill: var(--ink-soft); }
 .lane { stroke: #00000024; }
-.lane-label { font-family: var(--display); font-size: 17px; fill: var(--ink); }
+.lane-label { font-family: var(--body); font-weight: 600; font-size: 14px; fill: var(--ink); }
 .dot { cursor: pointer; transition: transform .2s var(--ease); transform-box: fill-box; transform-origin: center; outline: none; }
 .dot:hover, .dot:focus-visible, .dot.on { transform: scale(1.35); }
 .dot.on circle:first-child { stroke-width: 3.5; }
