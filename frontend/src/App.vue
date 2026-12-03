@@ -214,7 +214,7 @@ const doneNotes = computed(() => Object.fromEntries(Object.entries(r.steps).filt
     <p class="pricing mono rise" style="--d: 4">Reports are free · Watch, daily monitors with briefings: €19/month, paid through CREEM</p>
     <ol class="how rise" style="--d: 5">
       <li><b>Search.</b> Keenable finds your competitors and two years of their news.</li>
-      <li><b>Back in time.</b> Point-in-time search reads their pricing pages as they stood, month by month.</li>
+      <li><b>Back in time.</b> Keenable Time Machine reads their pricing pages as they stood, month by month.</li>
       <li><b>What followed.</b> Every move gets an outcome, read only from what was published after it.</li>
       <li><b>Checked twice.</b> Sources must name the company; today's live pages correct stale history.</li>
       <li><b>Act.</b> Start the recommended move in your CREEM store, and keep watching them.</li>

@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import secrets
 from pathlib import Path
 from datetime import date, datetime
@@ -38,6 +39,7 @@ app.add_middleware(CORSMiddleware, allow_origins=list({"http://localhost:5173", 
                                                         get_settings().public_url}),
                    allow_methods=["GET", "POST"], allow_headers=["*"])
 
+log = logging.getLogger("precedent")
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
@@ -105,7 +107,7 @@ async def add_competitor(req: CompetitorRequest, settings: SettingsDep) -> dict[
     if not draft:
         raise HTTPException(404, "Read the site first: no such draft")
     if not settings.keenable_live:
-        raise HTTPException(409, "Finding a competitor needs KEENABLE_API_KEY")
+        raise HTTPException(409, "Looking up competitors isn't switched on here")
     ledger = Ledger(draft.get("evidence"))
     try:
         async with Keenable(settings, session_id=req.draft_id) as kn:
@@ -134,8 +136,9 @@ async def start_run(req: RunRequest, settings: SettingsDep) -> StreamingResponse
                 events.append(event)
                 run_id = event.get("run_id", run_id)
                 yield _sse(event)
-        except Exception as exc:  # noqa: BLE001 - report, never leak a traceback
-            error = {"type": "error", "message": f"Claus tripped: {type(exc).__name__}: {str(exc)[:200]}"}
+        except Exception:  # noqa: BLE001 - log it here, tell the founder plainly
+            log.exception("run failed")
+            error = {"type": "error", "message": "Something went wrong while reading your market. Please try again."}
             events.append(error)
             yield _sse(error)
         if run_id:
@@ -215,7 +218,7 @@ async def _store_action(settings: Settings, run_id: str, tag: str, action: dict[
     """Start a recommendation in the founder's CREEM store: a discount, an annual plan or a new tier,
     with a checkout for it. It's saved as the founder's own move, so its results can be tracked."""
     if not settings.creem_live:
-        raise HTTPException(409, "Connect CREEM: set CREEM_API_KEY")
+        raise HTTPException(409, "CREEM isn't connected here, so this can't start in a store")
     kind = action["type"]
     code = f"PRECEDENT{secrets.token_hex(3).upper()}"
     data = store.load_run(settings.data_dir, run_id)
@@ -347,6 +350,8 @@ def _price() -> str:
 async def watch(req: WatchRequest, settings: SettingsDep) -> dict[str, Any]:
     """Watch is Precedent's paid plan. Without a paid CREEM checkout it returns one to pay;
     once paid, the monitors start. Without CREEM configured (local dev) it starts free."""
+    if not settings.keenable_live:
+        raise HTTPException(409, "Watching isn't switched on here: this copy runs recorded reports only")
     watch_data = _watch_data(settings, req.run_id)
     if watch_data.get("paid") or not settings.creem_live:
         return {"started": True, **(await _start_watch(settings, req.run_id))}
@@ -372,7 +377,7 @@ async def verify_watch(req: VerifyRequest, settings: SettingsDep) -> dict[str, A
     """Back from CREEM: ask CREEM itself whether this checkout was paid (works without a public
     webhook URL), and only then start the monitors."""
     if not settings.creem_live:
-        raise HTTPException(409, "CREEM isn't connected")
+        raise HTTPException(409, "CREEM isn't connected here")
     try:
         async with Creem(settings) as creem:
             checkout = await creem.checkout(req.checkout_id)

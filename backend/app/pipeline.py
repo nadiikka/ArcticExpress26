@@ -50,7 +50,7 @@ async def prepare(settings: Settings, url: str) -> dict[str, Any]:
     """Read the founder's site and find competitors. Raises NotReady if a key is missing."""
     claude = make_claude(settings)
     if not settings.keenable_live or claude is None:
-        raise NotReady("Live analysis needs KEENABLE_API_KEY and ANTHROPIC_API_KEY")
+        raise NotReady("Live analysis isn't switched on here. Watch a recorded run instead.")
     ledger = Ledger()
     draft_id = f"draft-{uuid.uuid4().hex[:10]}"
     async with Keenable(settings, session_id=draft_id) as kn:
@@ -76,7 +76,7 @@ async def run(settings: Settings, draft: dict[str, Any], competitors: list[dict[
     yield {"type": "start", "run_id": run_id, "profile": profile, "url": draft["url"], "competitors": competitors,
            "question": question, "as_of": as_of, "today": today.isoformat(), "stations": stations}
     if claude is None or not settings.keenable_live:
-        yield {"type": "error", "message": "Live analysis needs KEENABLE_API_KEY and ANTHROPIC_API_KEY"}
+        yield {"type": "error", "message": "Live analysis isn't switched on here. Watch a recorded run instead."}
         return
 
     ledger = Ledger(draft.get("evidence"))

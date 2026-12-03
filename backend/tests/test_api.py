@@ -24,7 +24,7 @@ def client(tmp_path):
 def test_without_keys_reading_a_site_says_what_is_missing(client):
     res = client.post("/api/profile", json={"url": "example.com"})
     assert res.status_code == 409
-    assert "KEENABLE_API_KEY" in res.json()["detail"]
+    assert "isn't switched on" in res.json()["detail"]
 
 
 def test_a_recorded_run_replays_to_the_end(client):
