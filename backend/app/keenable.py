@@ -28,6 +28,11 @@ def pick(obj: dict[str, Any], *keys: str, default: Any = None) -> Any:
     return default
 
 
+def _rfc3339(when: str) -> str:
+    """Time Machine wants a full timestamp with a zone: a bare date becomes midnight UTC."""
+    return f"{when}T00:00:00Z" if len(when) == 10 else when
+
+
 class Keenable:
     def __init__(self, settings: Settings, session_id: str = "") -> None:
         self.settings = settings
@@ -93,7 +98,7 @@ class Keenable:
                        limit: int = 36) -> list[dict[str, Any]]:
         """Time Machine: the archived versions of one page between two dates."""
         data = await self._post("/v1/time-machine/versions", {
-            "url": url, "from": date_from, "to": date_to, "collapse": collapse, "limit": limit,
+            "url": url, "from": _rfc3339(date_from), "to": _rfc3339(date_to), "collapse": collapse, "limit": limit,
         }, "time_machine_versions")
         out = []
         for v in data.get("versions", []):
@@ -105,7 +110,7 @@ class Keenable:
     async def page_as_of(self, url: str, as_of: str, *, max_chars: int = 12000) -> dict[str, Any] | None:
         """Time Machine: the page as it stood at one moment."""
         data = await self._post("/v1/time-machine/fetch", {
-            "urls": [url], "as_of": as_of, "content": {"max_chars": max_chars},
+            "urls": [url], "as_of": _rfc3339(as_of), "content": {"max_chars": max_chars},
         }, "time_machine_fetch")
         results = data.get("results", [])
         return _page(results[0]) if results else None

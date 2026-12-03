@@ -6,3 +6,4 @@ backend/data/
 node_modules/
 frontend/dist/
 .claude/
+.creem-sandbox.json

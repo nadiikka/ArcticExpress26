@@ -96,15 +96,18 @@ async def run(settings: Settings, draft: dict[str, Any], competitors: list[dict[
                                                            days=settings.history_days,
                                                            snapshots=settings.snapshots_per_competitor, sem=sem)
                                            for c in competitors))
-        if any(partial for _, partial in histories) and kn.usage.get("time_machine_versions"):
-            yield step("prices", "warn", "Time Machine isn't enabled on this Keenable account: "
-                       "read prices from point-in-time search instead")
+        archived = [c["name"] for c, (vs, partial) in zip(competitors, histories) if vs and not partial]
+        searched = [c["name"] for c, (_, partial) in zip(competitors, histories) if partial]
+        if searched:
+            yield step("prices", "warn", f"No Time Machine archive for {', '.join(searched)}: "
+                       "their prices come from point-in-time search")
         for comp, (versions, partial) in zip(competitors, histories):
             moves.extend(pricing_moves(comp, versions, ledger, partial))
         yield {"type": "prices", "items": [{"company": c["name"], "partial": p,
                                             "versions": [{"date": v.snapshot_at, "tiers": v.tiers} for v in vs]}
                                            for c, (vs, p) in zip(competitors, histories)]}
-        yield step("prices", "done", f"{sum(len(v) for v, _ in histories)} price snapshots")
+        yield step("prices", "done", f"{sum(len(v) for v, _ in histories)} price snapshots"
+                   + (f", {len(archived)} from Time Machine" if archived else ""))
 
         # Moves and what followed
         yield step("moves", "start", "Turning sources into a timeline of moves",
@@ -194,12 +197,19 @@ async def _sales(settings: Settings, moves: list[dict[str, Any]], today: date) -
     try:
         async with Creem(settings) as creem:
             transactions = await creem.transactions(product_id=settings.creem_product_id or None)
+            products = await creem.products()
             usage = dict(creem.usage)
     except CreemError:
         return {"connected": False, "note": "CREEM didn't answer", "daily": {}}, {}
+    # The founder's own plans, read from their store (not Precedent's Watch plan)
+    plans = [{"name": p.get("name"), "price": round((p.get("price") or 0) / 100, 2), "currency": p.get("currency"),
+              "billing": p.get("billing_period") if p.get("billing_type") == "recurring" else "one-time"}
+             for p in products if p.get("name") != "Precedent Watch" and p.get("status", "active") == "active"]
+    store_note = f"{len(plans)} plans in your store" if plans else "no plans in your store yet"
     revenue = {d: v for d, v in daily_revenue(transactions).items() if d <= today.isoformat()}
     if not revenue:
-        return {"connected": True, "empty": True, "daily": {}, "note": "no sales in your CREEM store yet"}, usage
+        return {"connected": True, "empty": True, "daily": {}, "plans": plans,
+                "note": f"{store_note}, no sales yet"}, usage
     for m in moves:
         try:
             m["revenue_effect_pct"] = revenue_effect(revenue, m["date"][:10] if len(m["date"]) >= 10 else f"{m['date'][:7]}-01")
@@ -208,5 +218,5 @@ async def _sales(settings: Settings, moves: list[dict[str, Any]], today: date) -
     last30 = sum(v for d, v in revenue.items() if d > (today - timedelta(days=30)).isoformat())
     prev30 = sum(v for d, v in revenue.items() if (today - timedelta(days=60)).isoformat() < d <= (today - timedelta(days=30)).isoformat())
     return {"connected": True, "empty": False, "daily": revenue, "last_30_days": round(last30, 2),
-            "previous_30_days": round(prev30, 2), "orders": len(transactions),
-            "note": f"{len(transactions)} transactions"}, usage
+            "previous_30_days": round(prev30, 2), "orders": len(transactions), "plans": plans,
+            "note": f"{store_note}, {len(transactions)} transactions"}, usage

@@ -79,3 +79,21 @@ def test_report_context_keeps_only_cited_sources():
                                               {"id": "E2", "title": "b", "url": "v", "snippet": "s", "published_at": None}]}]
     ctx = json.loads(report_context(events))
     assert [s["id"] for s in ctx["sources"]] == ["E1"]
+
+
+def test_watch_is_paid_and_checked_with_creem(client):
+    # Paying is confirmed by asking CREEM, so without CREEM nothing can be marked paid
+    res = client.post("/api/watch/verify", json={"run_id": "run-0123456789", "checkout_id": "ch_123"})
+    assert res.status_code == 409
+    feed = client.get("/api/watch/run-0123456789").json()
+    assert feed["watching"] is False and feed["paid"] is False and feed["price"] == "€19/month"
+
+
+def test_no_moves_tracked_without_a_store(client):
+    assert client.get("/api/actions/run-0123456789").json() == {"items": []}
+
+
+def test_time_machine_dates_carry_a_zone():
+    from app.keenable import _rfc3339
+    assert _rfc3339("2026-01-20") == "2026-01-20T00:00:00Z"
+    assert _rfc3339("2026-01-20T10:00:00Z") == "2026-01-20T10:00:00Z"

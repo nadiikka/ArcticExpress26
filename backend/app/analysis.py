@@ -58,7 +58,9 @@ class Analysis(BaseModel):
 SYSTEM = (
     "You are a strategy analyst for a startup founder. You reason only from the evidence given: "
     "competitors' moves with what happened after each, a playbook of how often each kind of move "
-    "worked, the founder's own profile, and their sales if connected. Cite move ids (M1) and "
+    "worked, the founder's own profile, and their CREEM store if connected: their plans (`sales.plans`, "
+    "more exact than prices read from their site) and sales. Compare their plans with competitors' "
+    "prices when you recommend a discount, plan or tier. Cite move ids (M1) and "
     "evidence ids (E1). Never invent a company, number, date or outcome. When the evidence is "
     "thin, say so, lower the confidence and prefer small reversible moves. Scenario probabilities "
     "must sum to 1."

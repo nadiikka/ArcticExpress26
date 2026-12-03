@@ -4,7 +4,8 @@ POST /api/profile     the founder's URL -> profile and competitors (no questionn
 POST /api/run         the analysis, streamed as server-sent events
 GET  /api/replay/{id} a recorded live run, replayed with its original pacing
 POST /api/act         start a recommendation in the founder's CREEM store
-POST /api/watch       keep watching with Keenable Monitors, sold as a CREEM subscription
+POST /api/watch       keep watching with Keenable Monitors: Precedent's paid plan, sold through CREEM
+GET  /api/actions/{id} the founder's own moves, started in CREEM, and how they're doing
 POST /api/competitor  a competitor the founder typed -> its real website, found with Keenable"""
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ import asyncio
 import hashlib
 import json
 import secrets
+from datetime import date
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -170,34 +172,82 @@ def _event(data: dict[str, Any], kind: str) -> dict[str, Any] | None:
     return next((e for e in data["events"] if e.get("type") == kind), None)
 
 
+WATCH_PRODUCT = {"name": "Precedent Watch", "price_cents": 1900, "currency": "EUR"}
+
+
+async def _watch_product(settings: Settings, creem: Creem) -> str:
+    """Precedent's own product in CREEM: the Watch subscription. Found by name or created once."""
+    if settings.creem_watch_product_id:
+        return settings.creem_watch_product_id
+    meta = store.load_meta(settings.data_dir)
+    if meta.get("watch_product_id"):
+        return meta["watch_product_id"]
+    product = next((p for p in await creem.products() if p.get("name") == WATCH_PRODUCT["name"]), None)
+    if product is None:
+        product = await creem.create_product(
+            name=WATCH_PRODUCT["name"], price_cents=WATCH_PRODUCT["price_cents"], currency=WATCH_PRODUCT["currency"],
+            description="Daily Keenable monitors on your competitors' pricing pages and news, with a briefing "
+                        "of what changed and what it means for you.", billing_period="every-month")
+    await store.save_meta(settings.data_dir, {**meta, "watch_product_id": product["id"]})
+    return product["id"]
+
+
+async def _founder_product(settings: Settings, creem: Creem) -> str:
+    """The founder's own product: CREEM_PRODUCT_ID, else the first plan in their store that isn't ours."""
+    if settings.creem_product_id:
+        return settings.creem_product_id
+    ours = store.load_meta(settings.data_dir).get("watch_product_id")
+    plan = next((p for p in await creem.products() if p.get("id") != ours and p.get("name") != WATCH_PRODUCT["name"]), None)
+    if plan is None:
+        raise HTTPException(409, "A discount needs a plan to apply to, and your CREEM store has none yet: add your plan in CREEM first")
+    return plan["id"]
+
+
+def _back_url(settings: Settings, run_id: str, kind: str) -> str:
+    """Where CREEM sends the buyer after paying. CREEM adds checkout_id and the rest to it."""
+    return f"{settings.public_url}/?run={run_id}&paid={kind}"
+
+
 async def _store_action(settings: Settings, run_id: str, tag: str, action: dict[str, Any]) -> dict[str, Any]:
-    """Create a discount, an annual plan or a new tier in the founder's CREEM store, plus a
-    checkout whose metadata carries the run id back in the webhook."""
-    if not (settings.creem_live and settings.creem_product_id):
-        raise HTTPException(409, "Connect CREEM: set CREEM_API_KEY and CREEM_PRODUCT_ID")
+    """Start a recommendation in the founder's CREEM store: a discount, an annual plan or a new tier,
+    with a checkout for it. It's saved as the founder's own move, so its results can be tracked."""
+    if not settings.creem_live:
+        raise HTTPException(409, "Connect CREEM: set CREEM_API_KEY")
     kind = action["type"]
-    code = f"CLAUS{secrets.token_hex(3).upper()}"
+    code = f"PRECEDENT{secrets.token_hex(3).upper()}"
+    data = store.load_run(settings.data_dir, run_id)
+    start = _event(data, "start") if data else None
+    currency = ((start or {}).get("profile") or {}).get("currency") or "EUR"
     try:
         async with Creem(settings) as creem:
-            product_id, discount_code = settings.creem_product_id, None
-            if kind == "discount":
-                await creem.create_discount(name=action["title"][:60], code=code,
-                                            percentage=max(5, min(int(action.get("discount_percent") or 15), 50)),
-                                            product_ids=[product_id])
-                discount_code = code
+            product_id, discount_code, discount_id = "", None, None
+            if kind == "discount":  # a discount applies to the plan the founder already sells
+                product_id = await _founder_product(settings, creem)
+                discount = await creem.create_discount(name=action["title"][:60], code=code,
+                                                       percentage=max(5, min(int(action.get("discount_percent") or 15), 50)),
+                                                       product_ids=[product_id])
+                discount_code, discount_id = code, discount.get("id")
             else:
                 price = float(action.get("monthly_price") or 10)
                 product = await creem.create_product(
-                    name=action["title"][:60], description=action["why"][:500],
+                    name=action["title"][:60], description=action["why"][:500], currency=currency.upper()[:3],
                     price_cents=int(round(price * (10 if kind == "annual_plan" else 1) * 100)),
                     billing_period="every-year" if kind == "annual_plan" else "every-month")
-                product_id = product.get("id", product_id)
+                product_id = product["id"]
             checkout = await creem.create_checkout(product_id=product_id, discount_code=discount_code,
-                                                   request_id=f"{run_id}-{tag}",
-                                                   metadata={"claus_run": run_id, "kind": kind})
+                                                   request_id=f"{run_id}-{tag}-{secrets.token_hex(2)}",
+                                                   metadata={"claus_run": run_id, "kind": kind},
+                                                   success_url=_back_url(settings, run_id, kind))
     except CreemError as exc:
         raise HTTPException(502, str(exc)) from exc
-    return {"action": kind, "code": discount_code, "product_id": product_id, "checkout_url": checkout.get("checkout_url")}
+    mine = store.load(settings.data_dir, "actions", run_id) or {"run_id": run_id, "items": []}
+    item = {"id": f"Y{len(mine['items']) + 1}", "tag": tag, "kind": kind, "title": action["title"],
+            "code": discount_code, "discount_id": discount_id, "product_id": product_id,
+            "checkout_id": checkout.get("id"), "checkout_url": checkout.get("checkout_url"),
+            "created": date.today().isoformat()}
+    mine["items"].append(item)
+    await store.save(settings.data_dir, "actions", run_id, mine)
+    return {"action": kind, **item}
 
 
 @app.post("/api/act")
@@ -215,16 +265,44 @@ async def act(req: ActRequest, settings: SettingsDep) -> dict[str, Any]:
                                 "discount_percent": rec.get("discount_percent"), "monthly_price": rec.get("monthly_price")})
 
 
-async def _start_watch(settings: Settings, run_id: str, companies: list[str] | None = None) -> dict[str, Any]:
+@app.get("/api/actions/{run_id}")
+async def my_moves(run_id: str, settings: SettingsDep) -> dict[str, Any]:
+    """The founder's own moves, started from this report, with how each is doing in CREEM:
+    was the checkout paid, how often the discount was redeemed, what the new plan sold."""
+    mine = store.load(settings.data_dir, "actions", run_id)
+    if not mine or not settings.creem_live:
+        return {"items": []}
+    out = []
+    async with Creem(settings) as creem:
+        for item in mine["items"]:
+            row = {**item, "paid": False, "redeemed": None, "orders": 0, "revenue": 0.0}
+            try:
+                if item.get("checkout_id"):
+                    row["paid"] = (await creem.checkout(item["checkout_id"])).get("status") == "completed"
+                if item.get("discount_id"):
+                    row["redeemed"] = (await creem.discount(item["discount_id"])).get("redeem_count", 0)
+                paid = [t for t in await creem.transactions(product_id=item["product_id"], pages=2)
+                        if t.get("status") in (None, "paid", "succeeded", "completed")
+                        and (t.get("created_at") or "")[:10] >= item["created"]
+                        and (item["kind"] != "discount" or t.get("discount_amount"))]
+                row["orders"] = len(paid)
+                row["revenue"] = round(sum(float(t.get("amount_paid") or t.get("amount") or 0) for t in paid) / 100, 2)
+            except CreemError:
+                pass
+            out.append(row)
+    return {"items": out}
+
+
+async def _start_watch(settings: Settings, run_id: str) -> dict[str, Any]:
     """One Keenable page monitor per competitor pricing page and one search monitor per
-    competitor's news, plus a CREEM checkout for the watch subscription. Adds only what's missing."""
+    competitor's news. Adds only what's missing."""
     data = store.load_run(settings.data_dir, run_id)
     start = _event(data, "start") if data else None
     if not start:
         raise HTTPException(404, "No such run")
-    watch_data = store.load(settings.data_dir, "watches", run_id) or {"run_id": run_id, "monitors": [], "checkout_url": None}
+    watch_data = _watch_data(settings, run_id)
     watched = {m["company"] for m in watch_data["monitors"]}
-    wanted = [c for c in start["competitors"] if (not companies or c["name"] in companies) and c["name"] not in watched]
+    wanted = [c for c in start["competitors"] if c["name"] not in watched]
     try:
         async with Keenable(settings) as kn:
             for comp in wanted:
@@ -243,22 +321,79 @@ async def _start_watch(settings: Settings, run_id: str, companies: list[str] | N
                     {"id": news["id"], "kind": "search", "company": comp["name"]}]
     except KeenableError as exc:
         raise HTTPException(502, str(exc)) from exc
-    product_id = settings.creem_watch_product_id or settings.creem_product_id
-    if not watch_data.get("checkout_url") and settings.creem_live and product_id:
-        try:
-            async with Creem(settings) as creem:
-                checkout = await creem.create_checkout(product_id=product_id, request_id=f"{run_id}-watch",
-                                                       metadata={"claus_run": run_id, "kind": "watch"})
-                watch_data["checkout_url"] = checkout.get("checkout_url")
-        except CreemError:
-            pass
     await store.save(settings.data_dir, "watches", run_id, watch_data)
-    return {**watch_data, "added": [c["name"] for c in wanted]}
+    return watch_data
+
+
+def _watch_data(settings: Settings, run_id: str) -> dict[str, Any]:
+    return store.load(settings.data_dir, "watches", run_id) or {"run_id": run_id, "monitors": [], "paid": False}
+
+
+def _price() -> str:
+    return f"€{WATCH_PRODUCT['price_cents'] / 100:g}/month"
 
 
 @app.post("/api/watch")
 async def watch(req: WatchRequest, settings: SettingsDep) -> dict[str, Any]:
-    return await _start_watch(settings, req.run_id)
+    """Watch is Precedent's paid plan. Without a paid CREEM checkout it returns one to pay;
+    once paid, the monitors start. Without CREEM configured (local dev) it starts free."""
+    watch_data = _watch_data(settings, req.run_id)
+    if watch_data.get("paid") or not settings.creem_live:
+        return {"started": True, **(await _start_watch(settings, req.run_id))}
+    if not store.load_run(settings.data_dir, req.run_id):
+        raise HTTPException(404, "No such run")
+    try:
+        async with Creem(settings) as creem:
+            checkout = await creem.create_checkout(
+                product_id=await _watch_product(settings, creem), request_id=f"{req.run_id}-watch-{secrets.token_hex(2)}",
+                metadata={"claus_run": req.run_id, "kind": "watch"}, success_url=_back_url(settings, req.run_id, "watch"))
+    except CreemError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    return {"started": False, "pay_url": checkout.get("checkout_url"), "price": _price()}
+
+
+class VerifyRequest(BaseModel):
+    run_id: str
+    checkout_id: str = Field(min_length=3, max_length=80)
+
+
+@app.post("/api/watch/verify")
+async def verify_watch(req: VerifyRequest, settings: SettingsDep) -> dict[str, Any]:
+    """Back from CREEM: ask CREEM itself whether this checkout was paid (works without a public
+    webhook URL), and only then start the monitors."""
+    if not settings.creem_live:
+        raise HTTPException(409, "CREEM isn't connected")
+    try:
+        async with Creem(settings) as creem:
+            checkout = await creem.checkout(req.checkout_id)
+            watch_product = await _watch_product(settings, creem)
+    except CreemError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    product = checkout.get("product")
+    product_id = product.get("id") if isinstance(product, dict) else product
+    if checkout.get("status") != "completed" or product_id != watch_product \
+            or (checkout.get("metadata") or {}).get("claus_run") != req.run_id:
+        raise HTTPException(402, "CREEM hasn't confirmed this payment")
+    watch_data = _watch_data(settings, req.run_id)
+    customer, subscription = checkout.get("customer"), checkout.get("subscription")
+    watch_data.update(paid=True, checkout_id=req.checkout_id,
+                      customer_id=customer.get("id") if isinstance(customer, dict) else customer,
+                      subscription_id=subscription.get("id") if isinstance(subscription, dict) else subscription)
+    await store.save(settings.data_dir, "watches", req.run_id, watch_data)
+    return {"started": True, **(await _start_watch(settings, req.run_id))}
+
+
+@app.get("/api/watch/{run_id}/portal")
+async def watch_portal(run_id: str, settings: SettingsDep) -> dict[str, Any]:
+    """CREEM's customer portal, where the subscriber manages or cancels Watch."""
+    watch_data = _watch_data(settings, run_id)
+    if not watch_data.get("customer_id") or not settings.creem_live:
+        raise HTTPException(404, "No subscription for this report")
+    try:
+        async with Creem(settings) as creem:
+            return {"url": await creem.billing_portal(watch_data["customer_id"])}
+    except CreemError as exc:
+        raise HTTPException(502, str(exc)) from exc
 
 
 async def _feed(settings: Settings, watch_data: dict[str, Any]) -> list[dict[str, Any]]:
@@ -281,13 +416,13 @@ async def _feed(settings: Settings, watch_data: dict[str, Any]) -> list[dict[str
 
 @app.get("/api/watch/{run_id}")
 async def watch_feed(run_id: str, settings: SettingsDep) -> dict[str, Any]:
-    watch_data = store.load(settings.data_dir, "watches", run_id)
-    if not watch_data:
-        return {"watching": False, "items": []}
+    watch_data = _watch_data(settings, run_id)
+    base = {"paid": bool(watch_data.get("paid")), "price": _price(), "subscribed": bool(watch_data.get("customer_id"))}
+    if not watch_data["monitors"]:
+        return {**base, "watching": False, "items": []}
     items = await _feed(settings, watch_data)
-    return {"watching": True, "monitors": len(watch_data["monitors"]),
-            "companies": sorted({m["company"] for m in watch_data["monitors"]}),
-            "checkout_url": watch_data.get("checkout_url"), "items": items}
+    return {**base, "watching": True, "monitors": len(watch_data["monitors"]),
+            "companies": sorted({m["company"] for m in watch_data["monitors"]}), "items": items}
 
 
 @app.get("/api/watch/{run_id}/briefing")
@@ -296,7 +431,7 @@ async def watch_briefing(run_id: str, settings: SettingsDep) -> dict[str, Any]:
     Cached per set of findings, so the briefing is written once per change."""
     watch_data = store.load(settings.data_dir, "watches", run_id)
     data = store.load_run(settings.data_dir, run_id)
-    if not watch_data or not data:
+    if not watch_data or not data or not watch_data.get("monitors"):
         return {"briefing": None}
     items = await _feed(settings, watch_data)
     key = hashlib.sha256(json.dumps([(i["company"], i["kind"], i["url"], i["when"]) for i in items

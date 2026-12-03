@@ -1,8 +1,9 @@
 <script setup>
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
-import { findCompetitor, health, readSite, replay, runAnalysis } from './api.js'
+import { findCompetitor, getRun, health, readSite, replay, runAnalysis } from './api.js'
 import Evidence from './components/Evidence.vue'
 import MoveCard from './components/MoveCard.vue'
+import MyMoves from './components/MyMoves.vue'
 import Playbook from './components/Playbook.vue'
 import Recommendations from './components/Recommendations.vue'
 import Rooftops from './components/Rooftops.vue'
@@ -26,6 +27,8 @@ const tab = ref('overview')
 const selected = ref('')
 const kindFilter = ref('')
 const r = reactive(fresh())
+const returnCheckout = ref('') // back from a CREEM checkout for Watch
+const movesKey = ref(0)
 
 const QUESTIONS = ['What should I do next?', 'Should I change my pricing?', 'How do I grow faster than them?',
   'A competitor just made a move. How do I answer?']
@@ -36,7 +39,21 @@ function fresh() {
     analysis: null, hindsight: null, evidence: [], usage: null, done: false }
 }
 
-onMounted(async () => { services.value = await health() })
+onMounted(async () => {
+  services.value = await health()
+  // Back from a CREEM checkout: reopen that report where the founder left it
+  const q = new URLSearchParams(window.location.search)
+  const runId = q.get('run')
+  if (!runId) return
+  history.replaceState(null, '', '/')
+  const data = await getRun(runId)
+  if (!data) return
+  Object.assign(r, fresh())
+  data.events.forEach(onEvent)
+  r.done = true
+  phase.value = 'report'
+  if (q.get('paid') === 'watch' && q.get('checkout_id')) { returnCheckout.value = q.get('checkout_id'); tab.value = 'watch' }
+})
 
 async function read() {
   error.value = ''
@@ -207,6 +224,7 @@ const doneNotes = computed(() => Object.fromEntries(Object.entries(r.steps).filt
       <button v-for="rec in services.recordings" :key="rec.run_id" class="rec-btn" @click="watchRecorded(rec)">
         {{ rec.title }}</button>
     </div>
+    <p class="pricing mono rise" style="--d: 4">Reports are free · Watch, daily monitors with briefings: €19/month, paid through CREEM</p>
     <ol class="how rise" style="--d: 5">
       <li><b>Search.</b> Keenable finds your competitors and two years of their news.</li>
       <li><b>Back in time.</b> Point-in-time search reads their pricing pages as they stood, month by month.</li>
@@ -307,12 +325,15 @@ const doneNotes = computed(() => Object.fromEntries(Object.entries(r.steps).filt
       </div>
       <h2 v-if="r.analysis" class="sec">Three moves for {{ r.profile?.name }}</h2>
       <Recommendations v-if="r.analysis" :recs="r.analysis.recommendations" :run-id="r.runId" :creem="services"
-                       @cite="cite" @move="showMove" @watch="tab = 'watch'" />
+                       @cite="cite" @move="showMove" @watch="tab = 'watch'" @started="movesKey++" />
+      <MyMoves v-if="r.done" :key="movesKey" :run-id="r.runId" />
       <p v-else-if="!r.done" class="wait mono">Scenarios and recommendations come last…</p>
       <div v-if="r.sales" class="sales mono">
         <template v-if="!r.sales.connected">Your sales: {{ r.sales.note }}.</template>
         <template v-else-if="r.sales.empty">Your CREEM store has no sales yet, so revenue effects aren't shown. Once it does, every move gets "your revenue in the 14 days after".</template>
         <template v-else>Your CREEM sales: {{ r.sales.last_30_days }} in the last 30 days, vs {{ r.sales.previous_30_days }} the 30 before.</template>
+        <template v-if="r.sales.plans?.length"><br />Your plans in CREEM, used in the analysis:
+          {{ r.sales.plans.map((p) => `${p.name} ${p.price} ${p.currency}${p.billing === 'every-month' ? '/mo' : p.billing === 'every-year' ? '/yr' : ''}`).join(' · ') }}</template>
       </div>
     </div>
 
@@ -348,7 +369,7 @@ const doneNotes = computed(() => Object.fromEntries(Object.entries(r.steps).filt
 
     <div v-else-if="tab === 'evidence'" class="pane"><Evidence :items="r.evidence" :used="usedEvidence" /></div>
 
-    <div v-else-if="tab === 'watch'" class="pane"><Watch :run-id="r.runId" :competitors="r.competitors" /></div>
+    <div v-else-if="tab === 'watch'" class="pane"><Watch :run-id="r.runId" :competitors="r.competitors" :checkout-id="returnCheckout" @verified="returnCheckout = ''" /></div>
 
     <p v-if="usageLine" class="usage mono">{{ usageLine }}</p>
   </section>
@@ -372,6 +393,7 @@ const doneNotes = computed(() => Object.fromEntries(Object.entries(r.steps).filt
   background: #ffffff10; color: var(--snow); outline: none; transition: border-color .2s, background .2s; }
 .url input:focus { border-color: var(--gold); background: #ffffff18; }
 .hint { color: var(--frost); }
+.pricing { color: var(--gold-soft); margin-top: 18px; }
 .err { color: #ff9a8a; }
 .recorded { margin-top: 18px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; color: var(--frost); }
 .rec-btn { background: #ffffff12; border: 1px solid #ffffff2a; color: var(--paper); border-radius: 99px; padding: 5px 14px; font-size: 15px; transition: background .2s; }

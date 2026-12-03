@@ -1,13 +1,15 @@
 <script setup>
+// Watch is Precedent's paid plan: pay through CREEM, then Keenable monitors start on every competitor.
 import { onMounted, ref } from 'vue'
-import { briefing, watch as startWatch, watchFeed } from '../api.js'
+import { briefing, portal, verifyWatch, watch as startWatch, watchFeed } from '../api.js'
 
-const props = defineProps({ runId: String, competitors: Array })
+const props = defineProps({ runId: String, competitors: Array, checkoutId: String })
+const emit = defineEmits(['verified'])
 const LABEL = { baseline: 'pricing page baseline saved: changes from here are reported', page: 'pricing page changed', search: 'news' }
 const feed = ref(null)
 const brief = ref(null)
 const briefing_busy = ref(false)
-const busy = ref(false)
+const busy = ref('')
 const error = ref('')
 
 async function load() {
@@ -19,34 +21,51 @@ async function load() {
   }
 }
 async function start() {
-  busy.value = true
+  busy.value = 'pay'
   error.value = ''
   try {
-    await startWatch(props.runId)
+    const res = await startWatch(props.runId)
+    if (res.pay_url) { window.location.href = res.pay_url; return }
     await load()
   } catch (e) {
     error.value = e.message
-  } finally {
-    busy.value = false
   }
+  busy.value = ''
 }
-onMounted(load)
+async function manage() {
+  const res = await portal(props.runId).catch(() => ({}))
+  if (res.url) window.open(res.url, '_blank', 'noopener')
+  else error.value = 'CREEM has no portal link for this subscription yet.'
+}
+onMounted(async () => {
+  if (props.checkoutId) {
+    busy.value = 'verify'
+    try { await verifyWatch(props.runId, props.checkoutId) } catch (e) { error.value = e.message }
+    emit('verified')
+    busy.value = ''
+  }
+  await load()
+})
 </script>
 
 <template>
   <div class="watch paper">
     <div class="pitch">
       <div>
-        <h3>Keep watching</h3>
-        <p>A report is a snapshot. Precedent keeps watch: a Keenable <b>page monitor</b> on each competitor's pricing page
-          and a <b>news monitor</b> for their launches, rounds and hiring, checked daily. New moves land here, with
-          their sources.</p>
+        <h3>Keep watching <span v-if="feed && !feed.watching" class="price mono">{{ feed.price }}</span></h3>
+        <p>A report is a snapshot. Watch keeps it current: a Keenable <b>page monitor</b> on each competitor's pricing page
+          and a <b>news monitor</b> for their launches, rounds and hiring, checked daily. When something changes, you get a
+          briefing that ties it to this report's moves and recommendations.</p>
         <p class="mono small">{{ competitors.length * 2 }} monitors · {{ competitors.map((c) => c.name).join(', ') }}</p>
       </div>
       <div class="cta">
-        <button v-if="!feed?.watching" class="btn gold" :disabled="busy" @click="start">{{ busy ? 'Setting up…' : 'Start watching' }}</button>
-        <a v-if="feed?.checkout_url" class="btn" :href="feed.checkout_url" target="_blank" rel="noopener">Subscribe with CREEM</a>
-        <span v-if="feed?.watching" class="on mono">● watching · {{ feed.monitors }} monitors</span>
+        <p v-if="busy === 'verify'" class="mono">Checking your payment with CREEM…</p>
+        <button v-else-if="!feed?.watching" class="btn gold" :disabled="!!busy" @click="start">
+          {{ busy ? 'Opening CREEM…' : feed?.paid ? 'Start watching' : `Subscribe with CREEM · ${feed?.price || ''}` }}</button>
+        <template v-else>
+          <span class="on mono">● watching · {{ feed.monitors }} monitors<template v-if="feed.paid"> · paid via CREEM</template></span>
+          <button v-if="feed.subscribed" class="link mono" @click="manage">manage subscription</button>
+        </template>
       </div>
     </div>
     <p v-if="error" class="err">{{ error }}</p>
@@ -79,6 +98,7 @@ onMounted(load)
 .watch { padding: 22px 26px; }
 .pitch { display: grid; grid-template-columns: 1fr auto; gap: 20px; align-items: center; }
 h3 { font-size: 26px; }
+.price { font-size: 14px; color: var(--pine); margin-left: 8px; }
 p { margin: 6px 0; }
 .small { color: var(--ink-soft); }
 .cta { display: grid; gap: 8px; justify-items: end; }

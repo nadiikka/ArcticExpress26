@@ -110,25 +110,29 @@ async def pricing_history(kn: Keenable, claude: Claude, comp: dict[str, Any], le
     async def tiers_from(text: str) -> dict[str, float]:
         return (await claude_tiers(claude, text, comp["name"])) or heuristic_tiers(text)
 
-    try:
-        async with sem:
-            found = await kn.versions(pricing_url, date_from=(today - timedelta(days=days)).isoformat(),
-                                      date_to=today.isoformat())
+    # Time Machine keeps the exact address it crawled, so try the page with and without www.
+    for url in (f"https://www.{host}/pricing", pricing_url):
+        try:
+            async with sem:
+                found = await kn.versions(url, date_from=(today - timedelta(days=days)).isoformat(),
+                                          date_to=today.isoformat())
+        except KeenableError:
+            break  # not enabled on this account: read point-in-time search instead
+        if not found:
+            continue
         versions: list[Version] = []
         for v in _spread(found, snapshots):
             async with sem:
                 try:
-                    page = await kn.page_as_of(pricing_url, v["snapshot_at"])
+                    page = await kn.page_as_of(url, v["snapshot_at"])
                 except KeenableError:
                     continue
             if page and page["content"]:
                 tiers = await tiers_from(page["content"])
                 if tiers:
-                    versions.append(Version(v["snapshot_at"][:10], tiers, pricing_url))
+                    versions.append(Version(v["snapshot_at"][:10], tiers, url))
         if versions:
             return versions, False
-    except KeenableError:
-        pass  # not enabled, or no captures of this page: read point-in-time search instead
 
     dates = [today - timedelta(days=round(days * (snapshots - 1 - i) / (snapshots - 1))) for i in range(snapshots)]
 

@@ -75,3 +75,15 @@ def sale_stats(data_dir: Path, run_id: str) -> dict[str, Any]:
     path = data_dir / "sales.json"
     stats = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     return stats.get(run_id, {"orders": 0, "revenue": 0.0, "kinds": {}})
+
+
+def load_meta(data_dir: Path) -> dict[str, Any]:
+    """Small app-wide settings learned at runtime, like the Watch product's id in CREEM."""
+    path = data_dir / "meta.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+async def save_meta(data_dir: Path, meta: dict[str, Any]) -> None:
+    async with _lock:
+        data_dir.mkdir(parents=True, exist_ok=True)
+        (data_dir / "meta.json").write_text(json.dumps(meta), encoding="utf-8")

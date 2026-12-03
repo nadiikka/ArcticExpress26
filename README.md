@@ -11,20 +11,21 @@ There is no questionnaire. The founder pastes their website and Precedent does t
 1. **Your site.** Keenable Fetch reads the founder's site, and Claude writes the company profile (category, customers, model, pricing).
 2. **Your market.** Keenable Search finds the real competitors. The founder removes or adds them; a competitor typed by name is looked up with Keenable Search (never guessed as `name.com`), and a typed address is checked with Keenable Fetch.
 3. **News.** For each competitor, five searches over two years: product, pricing, funding, team, deals. Every page gets an evidence id (`E12`).
-4. **Prices over time.** Keenable Time Machine reads each pricing page as archived. When Time Machine isn't enabled on the account, point-in-time search (`query_time`) reads what the index held on each date.
+4. **Prices over time.** Keenable Time Machine reads each pricing page as it was archived, month by month (with and without `www.`, since the archive keeps the exact address). Where it has no archive of a page, point-in-time search (`query_time`) reads what the index held on each date.
 5. **Moves and what followed.** Claude turns the sources into a timeline of moves (`M7`): launches, rounds, hiring, layoffs, positioning, partnerships, new markets and price changes. Each outcome (*held, grew, reversed, stalled, unclear, too recent*) is read only from sources dated after the move.
 6. **Checked twice.**
    - Every move's sources must name the company.
    - Keenable fetches each pricing page live today (`max_age_hours: 0`), and history the live page contradicts is corrected.
    - Every recommendation must rest on moves that passed.
-7. **Your sales.** CREEM transactions show the founder's revenue in the 14 days after each competitor move.
+7. **Your store.** CREEM gives the founder's real plans (more exact than their site) and their sales: revenue in the 14 days after each competitor move. The analysis compares their plans with competitors' prices.
 8. **Scenarios** (from Unicorn Oracle). Drivers are tagged PESTEL plus competition and rated for impact and uncertainty. The two most uncertain high-impact drivers become the axes of a 2×2 scenario matrix. Each scenario gets a probability, a best move and signposts to watch.
-9. **Three moves.** Each recommendation cites its precedents. Discounts, annual plans and new tiers start in the founder's CREEM store with one click.
-10. **Keep watching.** Keenable Monitors set up a page monitor on every competitor's pricing page and a news monitor per competitor. The watch is sold as a subscription through CREEM.
+9. **Three moves.** Each recommendation cites its precedents. Discounts, annual plans and new tiers start in the founder's CREEM store with one click, with a checkout to sell them.
+10. **Your moves, tracked.** Each started move gets an id (`Y1`) and is tracked in CREEM: was its checkout paid, how often the discount was redeemed, orders and revenue since. Like competitors' moves: what was done, and what followed.
+11. **Keep watching (paid).** Watch is Precedent's paid plan: €19/month through CREEM. After the checkout, Precedent asks CREEM whether it was paid (no public webhook needed), then starts Keenable Monitors: a page monitor on every competitor's pricing page and a news monitor per competitor. The subscriber manages or cancels in CREEM's customer portal.
 
-## Keep watching
+## Business model
 
-A report is a snapshot. **Keep watching** sets up Keenable Monitors on every competitor (a page monitor on the pricing page, a news monitor on their moves) and sells continuous watching as a CREEM subscription. When the monitors find something, Claude writes a briefing that ties each finding to the report's moves and recommendations, or says nothing new matters yet.
+Reports are free: they're how a founder finds Precedent. **Watch** is what they pay for: €19/month, sold and billed through CREEM as merchant of record. It keeps the report alive with daily Keenable monitors and a briefing whenever a competitor moves, tied to the report's moves and recommendations.
 
 ## Backtest: why trust it?
 
@@ -49,25 +50,29 @@ With no keys, click a **recorded live run**. It replays a real run with its orig
 | Fetch | `POST /v1/fetch` | Reads the founder's own site, so there's no form to fill in |
 | Search | `POST /v1/search` (`exclude_domains`, `published_after`) | Competitors, then two years of each one's moves across five topics |
 | Point-in-time search | `POST /v1/search` (`query_time`, `site`) | Pricing pages as they stood month by month; the whole backtest |
-| Time Machine | `POST /v1/time-machine/versions`, `/fetch` | Archived pricing pages, used whenever the account has it enabled |
+| Time Machine | `POST /v1/time-machine/versions`, `/fetch` | Competitors' pricing pages as archived, month by month |
 | Live fetch | `POST /v1/fetch` (`max_age_hours: 0`) | Today's pricing pages, to correct stale history |
 | Monitors | `POST /v1/monitors` (`page` and `search`), `GET …/results`, `…/versions` | Keeps watching after the report: pricing-page changes and new moves |
 | `session_id` | every search | Groups one run's calls; the report ends with a count of each |
 
-Time Machine is an Early Access feature. On our account it returns `403 time_machine_not_enabled`, so the app says so on screen and falls back to point-in-time search. To enable it, contact support@keenable.ai. SELECT is paid per query over x402 and isn't used.
+Time Machine is an Early Access feature (enabled on our account). Where it has no archive of a page, the app says so on screen and uses point-in-time search. SELECT is paid per query over x402 and isn't used.
 
 ## How CREEM is used
 
+CREEM is both the founder's store and Precedent's own till.
+
 | Feature | Endpoint | What it does |
 |---|---|---|
-| Transactions | `GET /v1/transactions/search` | The founder's revenue in the 14 days after each competitor move |
-| Discounts | `POST /v1/discounts` | Starts a recommended discount (e.g. a switch-over offer for a rival's users) |
-| Products | `POST /v1/products` | Starts a recommended annual plan or new tier |
-| Checkouts | `POST /v1/checkouts` | A checkout for the new offer, and one for the Watch subscription; `metadata` carries the run id |
-| Webhooks | `checkout.completed`, `creem-signature` (HMAC-SHA256) | Counts sales per run and per kind (discount, plan, watch), so a move's results come back to the report |
-| Business model | CREEM itself | Precedent sells continuous watching as a subscription |
+| Products (read) | `GET /v1/products/search` | The founder's real plans, used in the analysis next to competitors' prices |
+| Transactions | `GET /v1/transactions/search` | The founder's revenue in the 14 days after each competitor move; orders and revenue of each move they start |
+| Discounts | `POST /v1/discounts`, `GET /v1/discounts` | Starts a recommended discount; tracks its `redeem_count` |
+| Products (create) | `POST /v1/products` | Starts a recommended annual plan or new tier; creates Precedent's own Watch plan once |
+| Checkouts | `POST /v1/checkouts`, `GET /v1/checkouts` | A checkout for each new offer and for Watch; reading it back confirms payment and unlocks Watch |
+| Customer portal | `POST /v1/customers/billing` | The Watch subscriber manages or cancels their subscription |
+| Webhooks | `checkout.completed`, `creem-signature` (HMAC-SHA256) | When deployed with a public URL, counts sales per report and kind |
+| Sandbox | `POST /v1/sandboxes` | A test store with no signup, for building and demoing with test cards |
 
-`CREEM_BASE_URL` defaults to the sandbox. A live key needs `https://api.creem.io`, and the UI warns that actions then create real objects in the store.
+`CREEM_BASE_URL` defaults to test mode (`https://test-api.creem.io`). A live key needs `https://api.creem.io`, and the UI warns that actions then create real objects in the store.
 
 ## Claude
 
@@ -100,6 +105,7 @@ cd backend && .venv/Scripts/python -m pytest -q
 
 They cover:
 - outcomes of price histories, rollbacks and snippet-only histories;
+- Watch stays locked until CREEM confirms the payment;
 - the live correction;
 - the citation and recommendation checks;
 - the playbook ranges and the evidence ledger;

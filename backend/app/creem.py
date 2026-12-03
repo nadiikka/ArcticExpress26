@@ -1,5 +1,7 @@
-"""CREEM client (sandbox by default): reads your sales, wraps the gift (a discount code or
-a new tier) and opens a checkout for it. Webhooks tell us whether the gift was used.
+"""CREEM client (test mode by default).
+
+Precedent uses CREEM two ways: as the founder's store (read their plans and sales, start a
+recommended discount or plan, track how it does) and as its own till (the Watch subscription).
 
 Docs: https://docs.creem.io (auth header x-api-key, amounts in cents)."""
 
@@ -34,7 +36,8 @@ class Creem:
         self._client = httpx.AsyncClient(
             base_url=settings.creem_base_url,
             timeout=settings.timeout_seconds,
-            headers={"x-api-key": settings.creem_api_key, "Content-Type": "application/json"},
+            headers={"x-api-key": settings.creem_api_key, "Content-Type": "application/json",
+                     "User-Agent": "precedent/1.0"},
         )
 
     async def __aenter__(self) -> "Creem":
@@ -78,8 +81,29 @@ class Creem:
             body["billing_period"] = billing_period
         return await self._call("POST", "/v1/products", "products", json=body)
 
-    async def create_checkout(self, *, product_id: str, discount_code: str | None = None,
-                              request_id: str | None = None, metadata: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def create_checkout(self, *, product_id: str, discount_code: str | None = None, request_id: str | None = None,
+                              metadata: dict[str, Any] | None = None, success_url: str | None = None) -> dict[str, Any]:
         body = {"product_id": product_id, "discount_code": discount_code, "request_id": request_id,
-                "success_url": f"{self.settings.public_url}/?gift=opened", "metadata": metadata}
+                "success_url": success_url or f"{self.settings.public_url}/", "metadata": metadata}
         return await self._call("POST", "/v1/checkouts", "checkouts", json={k: v for k, v in body.items() if v})
+
+    async def checkout(self, checkout_id: str) -> dict[str, Any]:
+        return await self._call("GET", "/v1/checkouts", "checkouts_read", params={"checkout_id": checkout_id})
+
+    async def discount(self, discount_id: str) -> dict[str, Any]:
+        return await self._call("GET", "/v1/discounts", "discounts_read", params={"discount_id": discount_id})
+
+    async def products(self, *, pages: int = 3, page_size: int = 50) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for page in range(1, pages + 1):
+            data = await self._call("GET", "/v1/products/search", "products_read",
+                                    params={"page_number": page, "page_size": page_size})
+            items = data.get("items") or []
+            out.extend(items)
+            if len(items) < page_size:
+                break
+        return out
+
+    async def billing_portal(self, customer_id: str) -> str | None:
+        data = await self._call("POST", "/v1/customers/billing", "customers", json={"customer_id": customer_id})
+        return data.get("customer_portal_link")

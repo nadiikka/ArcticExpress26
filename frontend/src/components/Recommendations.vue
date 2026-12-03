@@ -3,7 +3,7 @@ import { reactive } from 'vue'
 import { act } from '../api.js'
 
 const props = defineProps({ recs: Array, runId: String, creem: Object })
-const emit = defineEmits(['cite', 'move', 'watch'])
+const emit = defineEmits(['cite', 'move', 'watch', 'started'])
 const state = reactive({})
 
 const ACTION = {
@@ -16,6 +16,7 @@ async function start(i) {
   state[i] = { busy: true }
   try {
     state[i] = { done: await act(props.runId, i) }
+    emit('started')
   } catch (e) {
     state[i] = { error: e.message }
   }
@@ -40,16 +41,17 @@ async function start(i) {
             confidence {{ Math.round(r.confidence * 100) }}%</span>
           <span :class="['check', 'mono', r.check_status]">{{ r.check_status === 'supported' ? '✓' : '⚠' }} {{ r.check }}</span>
           <template v-if="ACTION[r.action]">
-            <a v-if="state[i]?.done?.checkout_url" class="btn gold" :href="state[i].done.checkout_url" target="_blank" rel="noopener">
-              Open the CREEM checkout{{ state[i].done.code ? ` · code ${state[i].done.code}` : '' }}</a>
+            <a v-if="state[i]?.done?.checkout_url" class="btn gold" :href="state[i].done.checkout_url">
+              Started as {{ state[i].done.id }} · open its checkout{{ state[i].done.code ? ` · code ${state[i].done.code}` : '' }}</a>
             <button v-else class="btn" :disabled="state[i]?.busy || !creem?.creem" @click="start(i)">
               {{ state[i]?.busy ? 'Creating…' : ACTION[r.action] }}</button>
           </template>
           <button v-else-if="r.action === 'watch'" class="btn ghost dark" @click="emit('watch')">Keep watching for me</button>
         </footer>
         <p v-if="state[i]?.error" class="err">{{ state[i].error }}</p>
-        <p v-if="ACTION[r.action] && creem?.creem && creem.creem_mode === 'live' && !state[i]?.done" class="note mono">
-          Live CREEM store: this creates a real {{ r.action === 'discount' ? 'discount code' : 'product' }}.</p>
+        <p v-if="ACTION[r.action] && creem?.creem && !state[i]?.done" class="note mono">
+          {{ creem.creem_mode === 'live' ? `Live CREEM store: this creates a real ${r.action === 'discount' ? 'discount code' : 'product'}.`
+            : 'CREEM test mode: pay its checkout with a test card, nothing is charged.' }}</p>
       </div>
     </article>
   </div>
