@@ -41,7 +41,7 @@ const dots = computed(() => {
     return { ...m, cx, cy: TOP + lane * LANE + LANE / 2 + (near % 2 ? -9 : near ? 9 : 0) }
   })
 })
-const ring = (o) => ({ held: '#1f6a50', grew: '#1f6a50', reversed: '#b8322a', stalled: '#b8322a' }[o] || '#9a8c7c')
+const ring = (o) => ({ held: '#257de0', grew: '#257de0', reversed: '#f47230', stalled: '#f47230' }[o] || '#a8a8a8')
 </script>
 
 <template>

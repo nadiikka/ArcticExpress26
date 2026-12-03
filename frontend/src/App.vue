@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { findCompetitor, getRun, health, readSite, replay, runAnalysis } from './api.js'
 import Evidence from './components/Evidence.vue'
 import MoveCard from './components/MoveCard.vue'
+import MoveCharts from './components/MoveCharts.vue'
 import MyMoves from './components/MyMoves.vue'
 import Playbook from './components/Playbook.vue'
 import Recommendations from './components/Recommendations.vue'
@@ -111,8 +112,10 @@ function onEvent(e) {
         today: e.today, asOf: e.as_of, stations: e.stations })
       break
     case 'step':
-      r.steps = { ...r.steps, [e.station]: { status: e.status === 'warn' ? (r.steps[e.station]?.status || 'start') : e.status, note: e.note } }
-      if (e.status === 'start') r.current = e.station
+      // Stations can run at the same time: a 'progress' or 'warn' step keeps the station's status
+      r.steps = { ...r.steps, [e.station]: { status: ['warn', 'progress'].includes(e.status) ? (r.steps[e.station]?.status || 'start') : e.status, note: e.note } }
+      // Claus stands at the first station still at work
+      r.current = r.stations.map((s) => s.key).find((k) => r.steps[k]?.status === 'start') || e.station
       if (e.claus) claus.value = e.claus
       break
     case 'prices': r.prices = e.items; break
@@ -330,11 +333,12 @@ const doneNotes = computed(() => Object.fromEntries(Object.entries(r.steps).filt
       <p v-else-if="!r.done" class="wait">Scenarios and recommendations come last…</p>
       <MyMoves v-if="r.done" :key="movesKey" :run-id="r.runId" />
       <h2 class="sec">What competitors did</h2>
+      <MoveCharts :moves="r.moves" :companies="companies" />
       <div class="paper tl rise">
         <Timeline :moves="r.moves" :companies="companies" :today="r.today" :selected="selected" @select="showMove" />
         <div class="legend">
           <span v-for="[k, label] in kinds" :key="k"><i class="kind-dot" :style="{ '--c': `var(--k-${k})` }" /> {{ label }}</span>
-          <span class="ring good">held / grew</span><span class="ring bad">reversed / trouble</span><span class="ring open">open</span>
+          <span class="ring good">held or grew</span><span class="ring bad">reversed or stalled</span><span class="ring open">unclear or too recent</span>
         </div>
       </div>
       <div v-if="r.sales" class="sales">
@@ -471,7 +475,7 @@ const doneNotes = computed(() => Object.fromEntries(Object.entries(r.steps).filt
 .legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--ink-soft); margin-top: 6px; font-size: 13px; }
 .legend span { display: inline-flex; gap: 5px; align-items: center; }
 .ring::before { content: ''; width: 9px; height: 9px; border-radius: 50%; border: 2px solid; }
-.ring.good::before { border-color: var(--pine); } .ring.bad::before { border-color: var(--wax); } .ring.open::before { border-color: #9ca3af; border-style: dashed; }
+.ring.good::before { border-color: #257de0; } .ring.bad::before { border-color: #f47230; } .ring.open::before { border-color: #a8a8a8; border-style: dashed; }
 .sec { font-size: 20px; margin-top: 12px; }
 .wait { color: var(--ink-soft); }
 .sales { color: var(--ink-soft); font-size: 14px; }
