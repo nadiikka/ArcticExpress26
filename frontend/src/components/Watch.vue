@@ -1,14 +1,23 @@
 <script setup>
 import { onMounted, ref } from 'vue'
-import { watch as startWatch, watchFeed } from '../api.js'
+import { briefing, watch as startWatch, watchFeed } from '../api.js'
 
 const props = defineProps({ runId: String, competitors: Array })
 const LABEL = { baseline: 'pricing page baseline saved: changes from here are reported', page: 'pricing page changed', search: 'news' }
 const feed = ref(null)
+const brief = ref(null)
+const briefing_busy = ref(false)
 const busy = ref(false)
 const error = ref('')
 
-async function load() { feed.value = await watchFeed(props.runId).catch(() => null) }
+async function load() {
+  feed.value = await watchFeed(props.runId).catch(() => null)
+  if (feed.value?.watching) {
+    briefing_busy.value = true
+    brief.value = (await briefing(props.runId).catch(() => ({}))).briefing || null
+    briefing_busy.value = false
+  }
+}
 async function start() {
   busy.value = true
   error.value = ''
@@ -41,6 +50,19 @@ onMounted(load)
       </div>
     </div>
     <p v-if="error" class="err">{{ error }}</p>
+    <div v-if="feed?.watching" class="brief">
+      <p class="mono who">Claus's briefing</p>
+      <p v-if="briefing_busy" class="mono">Claus is reading what the monitors found…</p>
+      <template v-else-if="brief">
+        <p class="headline">“{{ brief.headline }}”</p>
+        <div v-for="(a, n) in brief.alerts" :key="n" class="alert">
+          <b>{{ a.company }}</b> · {{ a.what_changed }}
+          <p>{{ a.why_it_matters }} <i>{{ a.suggested_action }}</i>
+            <a v-for="u in a.urls" :key="u" class="chip" :href="u" target="_blank" rel="noopener">source</a></p>
+        </div>
+      </template>
+      <p v-else class="mono">Nothing new to brief yet: only baselines so far.</p>
+    </div>
     <ol v-if="feed?.watching" class="items">
       <li v-for="(i, n) in feed.items" :key="n">
         <span class="mono">{{ i.company }} · {{ LABEL[i.kind] }}<template v-if="i.when"> · {{ i.when.slice(0, 10) }}</template></span>
@@ -68,6 +90,11 @@ p { margin: 6px 0; }
 .items .mono { color: var(--ink-soft); }
 .items a, .items .t { font-family: var(--display); font-size: 17px; }
 .empty { color: var(--ink-soft); }
+.brief { margin-top: 16px; padding: 14px 16px; background: var(--night); color: var(--paper); border-radius: 8px; }
+.brief .who { color: var(--gold); margin: 0; }
+.headline { font-family: var(--display); font-size: 20px; margin: 4px 0; }
+.alert { padding: 8px 0; border-top: 1px solid var(--line); }
+.alert p { margin: 2px 0 0; color: #c9d6e3; }
 .link { background: none; border: 0; padding: 0; color: var(--wax); text-decoration: underline; }
 @media (max-width: 700px) { .pitch { grid-template-columns: 1fr; } .cta { justify-items: start; } }
 </style>

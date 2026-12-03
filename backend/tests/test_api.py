@@ -61,3 +61,30 @@ def test_webhook_counts_a_sale_per_run_and_kind(client):
 def test_signature_helper():
     assert verify_signature(b"x", hmac.new(b"k", b"x", hashlib.sha256).hexdigest(), "k")
     assert not verify_signature(b"x", None, "k")
+
+
+def test_claus_needs_claude_to_talk(client):
+    recordings = store.recordings()
+    if not recordings:
+        pytest.skip("no recorded runs shipped")
+    res = client.post("/api/ask", json={"run_id": recordings[0]["run_id"], "message": "Why?"})
+    assert res.status_code == 409
+
+
+def test_claus_only_acts_on_a_real_action(client):
+    action = {"type": "none", "title": "x", "why": "y", "companies": []}
+    assert client.post("/api/agent/do", json={"run_id": "run-0123456789", "action": action}).status_code == 400
+    action["type"] = "launch_rockets"
+    assert client.post("/api/agent/do", json={"run_id": "run-0123456789", "action": action}).status_code == 422
+
+
+def test_report_context_keeps_only_cited_sources():
+    from app.agent import report_context
+    events = [{"type": "start", "profile": {"name": "X"}, "competitors": []},
+              {"type": "moves", "items": [{"id": "M1", "company": "A", "kind": "launch", "date": "2026-01-01", "title": "t",
+                                           "detail": "d", "outcome": "held", "outcome_note": "", "evidence": ["E1"],
+                                           "outcome_evidence": [], "check": "ok"}]},
+              {"type": "evidence", "items": [{"id": "E1", "title": "a", "url": "u", "snippet": "s", "published_at": None},
+                                              {"id": "E2", "title": "b", "url": "v", "snippet": "s", "published_at": None}]}]
+    ctx = json.loads(report_context(events))
+    assert [s["id"] for s in ctx["sources"]] == ["E1"]

@@ -22,6 +22,14 @@ There is no questionnaire. The founder pastes their website, and **Claus**, thei
 9. **Three moves.** Each recommendation cites its precedents. Discounts, annual plans and new tiers start in the founder's CREEM store with one click.
 10. **Keep watching.** Keenable Monitors set up a page monitor on every competitor's pricing page and a news monitor per competitor. The watch is sold as a subscription through CREEM.
 
+## Claus, the agent
+
+Claus does the legwork and reports each step as it happens. Once the report is ready he becomes the founder's agent:
+
+- **Ask.** "Why the annual plan?" or "What did Fireflies do with prices?" He answers only from the report's moves and sources, with clickable `M…` and `E…` ids, and says so when the report doesn't know.
+- **Act.** He proposes actions in the conversation: watching a competitor (Keenable Monitors), or a discount, annual plan or new tier in the founder's CREEM store. Nothing runs until the founder presses the button on the action card.
+- **Brief.** While watching, he reads what the monitors found, connects it to the report's moves and recommendations, and says what to do, or that nothing new matters yet.
+
 ## Backtest: why trust it?
 
 Tick **Backtest** and pick a past date. The whole analysis runs on the web **as it stood then**: every search uses `query_time`, so no later page can leak in, and the live check is skipped. Claus then searches what was published *after* that date and grades the old forecast:

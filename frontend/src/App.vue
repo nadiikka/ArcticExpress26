@@ -23,6 +23,7 @@ const claus = ref("Hi, I'm Claus. Give me your website and I'll read your market
 const tab = ref('overview')
 const selected = ref('')
 const kindFilter = ref('')
+const watchKey = ref(0)
 const r = reactive(fresh())
 
 const QUESTIONS = ['What should I do next?', 'Should I change my pricing?', 'How do I grow faster than them?',
@@ -343,12 +344,13 @@ const busy = computed(() => phase.value === 'reading' || (phase.value === 'runni
 
     <div v-else-if="tab === 'evidence'" class="pane"><Evidence :items="r.evidence" :used="usedEvidence" /></div>
 
-    <div v-else-if="tab === 'watch'" class="pane"><Watch :run-id="r.runId" :competitors="r.competitors" /></div>
+    <div v-else-if="tab === 'watch'" class="pane"><Watch :key="watchKey" :run-id="r.runId" :competitors="r.competitors" /></div>
 
     <p v-if="usageLine" class="usage mono">{{ usageLine }}</p>
   </section>
 
-  <Agent :message="claus" :busy="busy" />
+  <Agent :status="claus" :busy="busy" :run-id="r.runId" :ready="!!r.analysis && r.done" :company="r.profile?.name"
+         :competitors="r.competitors" :creem="services" @cite="cite" @move="showMove" @watched="watchKey++" />
   <footer class="mono">Precedent shows precedents, not prophecies. Every claim links to its source.</footer>
 </template>
 
