@@ -4,7 +4,8 @@ POST /api/profile     the founder's URL -> profile and competitors (no questionn
 POST /api/run         the analysis, streamed as server-sent events
 GET  /api/replay/{id} a recorded live run, replayed with its original pacing
 POST /api/act         start a recommendation in the founder's CREEM store
-POST /api/watch       keep watching with Keenable Monitors, sold as a CREEM subscription"""
+POST /api/watch       keep watching with Keenable Monitors, sold as a CREEM subscription
+POST /api/competitor  a competitor the founder typed -> its real website, found with Keenable"""
 
 from __future__ import annotations
 
@@ -20,15 +21,15 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import agent, store
-from .agent import Action
 from .config import Settings, get_settings
 from .creem import Creem, CreemError, verify_signature
+from .evidence import Ledger
 from .keenable import Keenable, KeenableError
 from .llm import make_claude
 from .pipeline import NotReady, prepare, run
-from .profile import host_of
+from .profile import find_company, host_of
 
-app = FastAPI(title="Claus")
+app = FastAPI(title="Precedent")
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
                    allow_methods=["GET", "POST"], allow_headers=["*"])
 
@@ -63,20 +64,9 @@ class WatchRequest(BaseModel):
     run_id: str
 
 
-class Turn(BaseModel):
-    role: str = Field(pattern="^(founder|claus)$")
-    text: str = Field(max_length=2000)
-
-
-class AskRequest(BaseModel):
-    run_id: str
-    message: str = Field(min_length=1, max_length=600)
-    history: list[Turn] = Field(default_factory=list, max_length=20)
-
-
-class DoRequest(BaseModel):
-    run_id: str
-    action: Action
+class CompetitorRequest(BaseModel):
+    draft_id: str
+    query: str = Field(min_length=2, max_length=120)
 
 
 def _sse(event: dict[str, Any]) -> str:
@@ -101,6 +91,27 @@ async def profile(req: ProfileRequest, settings: SettingsDep) -> dict[str, Any]:
         raise HTTPException(502, str(exc)) from exc
     await store.save(settings.data_dir, "drafts", draft["draft_id"], draft)
     return draft
+
+
+@app.post("/api/competitor")
+async def add_competitor(req: CompetitorRequest, settings: SettingsDep) -> dict[str, Any]:
+    """Find the website of a competitor the founder typed. A name is searched, never turned into name.com."""
+    draft = store.load(settings.data_dir, "drafts", req.draft_id)
+    if not draft:
+        raise HTTPException(404, "Read the site first: no such draft")
+    if not settings.keenable_live:
+        raise HTTPException(409, "Finding a competitor needs KEENABLE_API_KEY")
+    ledger = Ledger(draft.get("evidence"))
+    try:
+        async with Keenable(settings, session_id=req.draft_id) as kn:
+            found = await find_company(kn, make_claude(settings), req.query, draft["profile"], ledger)
+    except KeenableError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    if not found:
+        raise HTTPException(404, f"Couldn't find a website for '{req.query}'. Paste its address instead.")
+    draft["evidence"] = ledger.to_list()
+    await store.save(settings.data_dir, "drafts", req.draft_id, draft)
+    return found
 
 
 @app.post("/api/run")
@@ -281,7 +292,7 @@ async def watch_feed(run_id: str, settings: SettingsDep) -> dict[str, Any]:
 
 @app.get("/api/watch/{run_id}/briefing")
 async def watch_briefing(run_id: str, settings: SettingsDep) -> dict[str, Any]:
-    """Claus reads what the monitors found and says what it means for this founder.
+    """Claude reads what the monitors found and says what it means for this founder.
     Cached per set of findings, so the briefing is written once per change."""
     watch_data = store.load(settings.data_dir, "watches", run_id)
     data = store.load_run(settings.data_dir, run_id)
@@ -301,39 +312,6 @@ async def watch_briefing(run_id: str, settings: SettingsDep) -> dict[str, Any]:
     watch_data["briefing"] = {"key": key, "data": briefing}
     await store.save(settings.data_dir, "watches", run_id, watch_data)
     return {"briefing": briefing}
-
-
-@app.post("/api/ask")
-async def ask_claus(req: AskRequest, settings: SettingsDep) -> dict[str, Any]:
-    """Ask Claus about the report. He answers from its evidence and may propose an action."""
-    data = store.load_run(settings.data_dir, req.run_id)
-    if not data:
-        raise HTTPException(404, "No such run")
-    claude = make_claude(settings)
-    if claude is None:
-        raise HTTPException(409, "Claus needs ANTHROPIC_API_KEY to talk")
-    reply = await agent.ask(claude, data["events"], req.message, [h.model_dump() for h in req.history])
-    if reply is None:
-        raise HTTPException(502, "Claus couldn't answer that one. Try rephrasing.")
-    out = reply.model_dump()
-    if out["action"]["type"] in ("discount", "annual_plan", "new_tier") and not settings.creem_live:
-        out["action"]["unavailable"] = "CREEM isn't connected"
-    return out
-
-
-@app.post("/api/agent/do")
-async def agent_do(req: DoRequest, settings: SettingsDep) -> dict[str, Any]:
-    """Run an action Claus proposed. The UI calls this only after the founder confirms it."""
-    action = req.action.model_dump()
-    if action["type"] == "watch":
-        result = await _start_watch(settings, req.run_id, action["companies"] or None)
-        return {"type": "watch", "added": result["added"], "monitors": len(result["monitors"]),
-                "checkout_url": result.get("checkout_url")}
-    if action["type"] in ("discount", "annual_plan", "new_tier"):
-        if not store.load_run(settings.data_dir, req.run_id):
-            raise HTTPException(404, "No such run")
-        return await _store_action(settings, req.run_id, f"ask{secrets.token_hex(2)}", action)
-    raise HTTPException(400, "Nothing to do")
 
 
 @app.post("/api/creem/webhook")

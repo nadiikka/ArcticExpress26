@@ -4,12 +4,12 @@
 
 A founder deciding their next move (a price change, a launch, a push into a new market) usually decides blind. Precedent reads the market for them and answers with **precedents, not prophecies**: what competitors actually did over the last two years, what followed each move, and what that means for the founder now. Every claim links to its source.
 
-There is no questionnaire. The founder pastes their website, and **Claus**, their agent on the page, does the legwork and talks them through it.
+There is no questionnaire. The founder pastes their website and Precedent does the legwork. Claus walks the rooftops above the report as its progress bar, saying what he's reading at each step.
 
 ## How it works
 
 1. **Your site.** Keenable Fetch reads the founder's site, and Claude writes the company profile (category, customers, model, pricing).
-2. **Your market.** Keenable Search finds the real competitors. The founder confirms or edits them with one click.
+2. **Your market.** Keenable Search finds the real competitors. The founder removes or adds them; a competitor typed by name is looked up with Keenable Search (never guessed as `name.com`), and a typed address is checked with Keenable Fetch.
 3. **News.** For each competitor, five searches over two years: product, pricing, funding, team, deals. Every page gets an evidence id (`E12`).
 4. **Prices over time.** Keenable Time Machine reads each pricing page as archived. When Time Machine isn't enabled on the account, point-in-time search (`query_time`) reads what the index held on each date.
 5. **Moves and what followed.** Claude turns the sources into a timeline of moves (`M7`): launches, rounds, hiring, layoffs, positioning, partnerships, new markets and price changes. Each outcome (*held, grew, reversed, stalled, unclear, too recent*) is read only from sources dated after the move.
@@ -22,17 +22,13 @@ There is no questionnaire. The founder pastes their website, and **Claus**, thei
 9. **Three moves.** Each recommendation cites its precedents. Discounts, annual plans and new tiers start in the founder's CREEM store with one click.
 10. **Keep watching.** Keenable Monitors set up a page monitor on every competitor's pricing page and a news monitor per competitor. The watch is sold as a subscription through CREEM.
 
-## Claus, the agent
+## Keep watching
 
-Claus does the legwork and reports each step as it happens. Once the report is ready he becomes the founder's agent:
-
-- **Ask.** "Why the annual plan?" or "What did Fireflies do with prices?" He answers only from the report's moves and sources, with clickable `M…` and `E…` ids, and says so when the report doesn't know.
-- **Act.** He proposes actions in the conversation: watching a competitor (Keenable Monitors), or a discount, annual plan or new tier in the founder's CREEM store. Nothing runs until the founder presses the button on the action card.
-- **Brief.** While watching, he reads what the monitors found, connects it to the report's moves and recommendations, and says what to do, or that nothing new matters yet.
+A report is a snapshot. **Keep watching** sets up Keenable Monitors on every competitor (a page monitor on the pricing page, a news monitor on their moves) and sells continuous watching as a CREEM subscription. When the monitors find something, Claude writes a briefing that ties each finding to the report's moves and recommendations, or says nothing new matters yet.
 
 ## Backtest: why trust it?
 
-Tick **Backtest** and pick a past date. The whole analysis runs on the web **as it stood then**: every search uses `query_time`, so no later page can leak in, and the live check is skipped. Claus then searches what was published *after* that date and grades the old forecast:
+Tick **Backtest** and pick a past date. The whole analysis runs on the web **as it stood then**: every search uses `query_time`, so no later page can leak in, and the live check is skipped. Precedent then searches what was published *after* that date and grades the old forecast:
 - which scenario actually happened;
 - whether each recommendation would have paid off.
 

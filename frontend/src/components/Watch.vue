@@ -37,8 +37,8 @@ onMounted(load)
   <div class="watch paper">
     <div class="pitch">
       <div>
-        <h3>Keep Claus watching</h3>
-        <p>A report is a snapshot. Claus can keep watch: a Keenable <b>page monitor</b> on each competitor's pricing page
+        <h3>Keep watching</h3>
+        <p>A report is a snapshot. Precedent keeps watch: a Keenable <b>page monitor</b> on each competitor's pricing page
           and a <b>news monitor</b> for their launches, rounds and hiring, checked daily. New moves land here, with
           their sources.</p>
         <p class="mono small">{{ competitors.length * 2 }} monitors · {{ competitors.map((c) => c.name).join(', ') }}</p>
@@ -51,8 +51,8 @@ onMounted(load)
     </div>
     <p v-if="error" class="err">{{ error }}</p>
     <div v-if="feed?.watching" class="brief">
-      <p class="mono who">Claus's briefing</p>
-      <p v-if="briefing_busy" class="mono">Claus is reading what the monitors found…</p>
+      <p class="mono who">Briefing</p>
+      <p v-if="briefing_busy" class="mono">Reading what the monitors found…</p>
       <template v-else-if="brief">
         <p class="headline">“{{ brief.headline }}”</p>
         <div v-for="(a, n) in brief.alerts" :key="n" class="alert">

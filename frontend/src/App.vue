@@ -1,11 +1,11 @@
 <script setup>
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
-import { health, readSite, replay, runAnalysis } from './api.js'
-import Agent from './components/Agent.vue'
+import { findCompetitor, health, readSite, replay, runAnalysis } from './api.js'
 import Evidence from './components/Evidence.vue'
 import MoveCard from './components/MoveCard.vue'
 import Playbook from './components/Playbook.vue'
 import Recommendations from './components/Recommendations.vue'
+import Rooftops from './components/Rooftops.vue'
 import Scenarios from './components/Scenarios.vue'
 import Timeline from './components/Timeline.vue'
 import Watch from './components/Watch.vue'
@@ -17,13 +17,14 @@ const error = ref('')
 const draft = ref(null)
 const competitors = ref([])
 const newComp = ref('')
+const adding = ref(false)
+const addError = ref('')
 const question = ref('')
 const backtest = reactive({ on: false, date: '2025-12-01' })
-const claus = ref("Hi, I'm Claus. Give me your website and I'll read your market for you: no forms.")
+const claus = ref('') // what Claus says over the progress bar
 const tab = ref('overview')
 const selected = ref('')
 const kindFilter = ref('')
-const watchKey = ref(0)
 const r = reactive(fresh())
 
 const QUESTIONS = ['What should I do next?', 'Should I change my pricing?', 'How do I grow faster than them?',
@@ -41,26 +42,31 @@ async function read() {
   error.value = ''
   if (!url.value.trim()) return
   phase.value = 'reading'
-  claus.value = `Reading ${url.value.replace(/^https?:\/\//, '')} and looking for your competitors…`
   try {
     draft.value = await readSite(url.value.trim())
     competitors.value = draft.value.competitors.map((c) => ({ ...c }))
     phase.value = 'confirm'
-    claus.value = `You're ${draft.value.profile.name}: ${draft.value.profile.one_liner.toLowerCase()} Did I get your competitors right? Remove anyone who isn't one.`
   } catch (e) {
     phase.value = 'start'
     error.value = e.message
-    claus.value = "I couldn't read that one. Try another address, or watch a recorded run."
   }
 }
 
-function addCompetitor() {
+// A typed competitor is looked up with Keenable, never guessed as name.com
+async function addCompetitor() {
   const v = newComp.value.trim()
-  if (!v) return
-  const host = v.replace(/^https?:\/\//, '').split('/')[0].replace(/^www\./, '')
-  const name = host.includes('.') ? host.split('.')[0].replace(/^./, (c) => c.toUpperCase()) : v
-  competitors.value.push({ name, url: host.includes('.') ? `https://${host}` : `https://${v.toLowerCase().replace(/\s+/g, '')}.com`, why: 'added by you', evidence: [] })
-  newComp.value = ''
+  if (!v || adding.value) return
+  adding.value = true
+  addError.value = ''
+  try {
+    const found = await findCompetitor(draft.value.draft_id, v)
+    if (competitors.value.some((c) => c.url === found.url)) addError.value = `${found.name} is already on the list.`
+    else { competitors.value.push(found); newComp.value = '' }
+  } catch (e) {
+    addError.value = e.message
+  } finally {
+    adding.value = false
+  }
 }
 
 function onEvent(e) {
@@ -116,7 +122,6 @@ async function watchRecorded(rec) {
 function restart() {
   phase.value = 'start'
   Object.assign(r, fresh())
-  claus.value = 'Another one? Give me a website.'
 }
 
 // Navigation between claims and their sources
@@ -174,7 +179,7 @@ const TABS = computed(() => [
   ['scenarios', 'Scenarios'], ['playbook', 'What worked'], ...(r.hindsight ? [['hindsight', 'Hindsight']] : []),
   ['evidence', `Sources${r.evidence.length ? ` · ${usedEvidence.value.size}` : ''}`], ['watch', 'Keep watching'],
 ])
-const busy = computed(() => phase.value === 'reading' || (phase.value === 'running' && !r.done))
+const doneNotes = computed(() => Object.fromEntries(Object.entries(r.steps).filter(([, v]) => v.status === 'done').map(([k, v]) => [k, v.note])))
 </script>
 
 <template>
@@ -188,8 +193,8 @@ const busy = computed(() => phase.value === 'reading' || (phase.value === 'runni
   <section v-if="phase === 'start' || phase === 'reading'" class="hero">
     <p class="kicker mono rise">Keenable × CREEM · market intelligence for founders</p>
     <h1 class="rise" style="--d: 1">What your market did,<br /><em>and what happened next.</em></h1>
-    <p class="lede rise" style="--d: 2">Paste your website. Claus reads two years of your competitors' moves: prices, launches,
-      rounds, hiring. He checks what followed each one, and turns the precedents into scenarios and three moves you can start
+    <p class="lede rise" style="--d: 2">Paste your website. Precedent reads two years of your competitors' moves: prices, launches,
+      rounds, hiring. It checks what followed each one, and turns the precedents into scenarios and three moves you can start
       today. Every claim links to its source.</p>
     <form class="url rise" style="--d: 3" @submit.prevent="read">
       <input v-model="url" placeholder="yourcompany.com" aria-label="Your website" :disabled="phase === 'reading' || !services.live" />
@@ -207,14 +212,14 @@ const busy = computed(() => phase.value === 'reading' || (phase.value === 'runni
       <li><b>Back in time.</b> Point-in-time search reads their pricing pages as they stood, month by month.</li>
       <li><b>What followed.</b> Every move gets an outcome, read only from what was published after it.</li>
       <li><b>Checked twice.</b> Sources must name the company; today's live pages correct stale history.</li>
-      <li><b>Act.</b> Start the recommended move in your CREEM store, and keep Claus watching.</li>
+      <li><b>Act.</b> Start the recommended move in your CREEM store, and keep watching them.</li>
     </ol>
   </section>
 
-  <!-- 2. Confirm what Claus found -->
+  <!-- 2. Confirm what was found -->
   <section v-else-if="phase === 'confirm'" class="confirm">
     <div class="paper card rise">
-      <p class="mono muted">Claus read {{ draft.url }}</p>
+      <p class="mono muted">Read from {{ draft.url }}</p>
       <h2>{{ draft.profile.name }}</h2>
       <p class="one">{{ draft.profile.one_liner }}</p>
       <dl class="facts">
@@ -235,8 +240,10 @@ const busy = computed(() => phase.value === 'reading' || (phase.value === 'runni
         </li>
       </ul>
       <form v-if="competitors.length < 6" class="add" @submit.prevent="addCompetitor">
-        <input v-model="newComp" placeholder="add a competitor: name or website" /><button class="btn ghost dark">Add</button>
+        <input v-model="newComp" placeholder="add a competitor: name or website" :disabled="adding" />
+        <button class="btn ghost dark" :disabled="adding || !newComp.trim()">{{ adding ? 'Looking it up…' : 'Add' }}</button>
       </form>
+      <p v-if="addError" class="add-err">{{ addError }}</p>
 
       <h3>Your question <span class="mono muted">optional</span></h3>
       <div class="qs">
@@ -248,7 +255,7 @@ const busy = computed(() => phase.value === 'reading' || (phase.value === 'runni
         <input v-model="backtest.on" type="checkbox" />
         <span><b>Backtest.</b> Run the analysis as if today were
           <input v-model="backtest.date" type="date" :disabled="!backtest.on" max="2026-10-01" />, using only what the web
-          knew then. Then Claus grades the forecast against what actually happened.</span>
+          knew then. Then Precedent grades the forecast against what actually happened.</span>
       </label>
 
       <div class="go">
@@ -269,11 +276,8 @@ const busy = computed(() => phase.value === 'reading' || (phase.value === 'runni
       <button class="btn ghost" @click="restart">New analysis</button>
     </div>
 
-    <ol class="stations">
-      <li v-for="s in r.stations" :key="s.key" :class="[r.steps[s.key]?.status, { now: r.current === s.key && !r.steps[s.key]?.status?.includes('done') }]">
-        <span class="dot" /><b>{{ s.label }}</b><span class="sub mono">{{ r.steps[s.key]?.note || s.sub }}</span>
-      </li>
-    </ol>
+    <Rooftops v-if="r.stations.length" :stations="r.stations" :current="r.current" :done="doneNotes"
+              :note="r.done ? '' : claus" />
     <p v-for="w in r.warn" :key="w" class="warn mono">⚠ {{ w }}</p>
     <p v-if="error" class="err">{{ error }}</p>
 
@@ -344,13 +348,11 @@ const busy = computed(() => phase.value === 'reading' || (phase.value === 'runni
 
     <div v-else-if="tab === 'evidence'" class="pane"><Evidence :items="r.evidence" :used="usedEvidence" /></div>
 
-    <div v-else-if="tab === 'watch'" class="pane"><Watch :key="watchKey" :run-id="r.runId" :competitors="r.competitors" /></div>
+    <div v-else-if="tab === 'watch'" class="pane"><Watch :run-id="r.runId" :competitors="r.competitors" /></div>
 
     <p v-if="usageLine" class="usage mono">{{ usageLine }}</p>
   </section>
 
-  <Agent :status="claus" :busy="busy" :run-id="r.runId" :ready="!!r.analysis && r.done" :company="r.profile?.name"
-         :competitors="r.competitors" :creem="services" @cite="cite" @move="showMove" @watched="watchKey++" />
   <footer class="mono">Precedent shows precedents, not prophecies. Every claim links to its source.</footer>
 </template>
 
@@ -412,15 +414,7 @@ const busy = computed(() => phase.value === 'reading' || (phase.value === 'runni
 .muted-l { color: var(--frost); margin: 0; }
 .btn.ghost { color: var(--paper); }
 
-.stations { list-style: none; padding: 0; margin: 22px 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
-.stations li { border-top: 2px solid var(--line); padding-top: 10px; display: grid; gap: 2px; color: #8aa0b5; transition: border-color .4s, color .4s; }
-.stations .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
-.stations b { font-family: var(--display); font-weight: 400; font-size: 18px; }
-.stations .sub { font-size: 11.5px; }
-.stations li.start, .stations li.now { border-color: var(--gold); color: var(--gold-soft); }
-.stations li.now .dot { animation: pulse 1s infinite alternate; }
-.stations li.done { border-color: var(--pine); color: var(--paper); }
-@keyframes pulse { to { transform: scale(1.8); opacity: .5; } }
+.add-err { color: var(--wax); margin: 4px 0 0; font-size: 15px; }
 .warn { color: var(--gold-soft); margin: 10px 0 0; }
 
 .stats { display: flex; gap: 34px; flex-wrap: wrap; margin: 28px 0 0; }
@@ -457,6 +451,6 @@ const busy = computed(() => phase.value === 'reading' || (phase.value === 'runni
 .verdict.paid_off { background: var(--pine); color: #fff; }
 .verdict.would_have_hurt { background: var(--wax); color: #fff; }
 .usage { margin-top: 36px; color: var(--frost); border-top: 1px solid var(--line); padding-top: 14px; }
-footer { text-align: center; color: #7d8ea3; padding: 20px 0 110px; }
+footer { text-align: center; color: #7d8ea3; padding: 20px 0 40px; }
 @media (max-width: 900px) { .how { grid-template-columns: 1fr 1fr; } .facts { grid-template-columns: 1fr; } }
 </style>

@@ -63,19 +63,10 @@ def test_signature_helper():
     assert not verify_signature(b"x", None, "k")
 
 
-def test_claus_needs_claude_to_talk(client):
-    recordings = store.recordings()
-    if not recordings:
-        pytest.skip("no recorded runs shipped")
-    res = client.post("/api/ask", json={"run_id": recordings[0]["run_id"], "message": "Why?"})
-    assert res.status_code == 409
-
-
-def test_claus_only_acts_on_a_real_action(client):
-    action = {"type": "none", "title": "x", "why": "y", "companies": []}
-    assert client.post("/api/agent/do", json={"run_id": "run-0123456789", "action": action}).status_code == 400
-    action["type"] = "launch_rockets"
-    assert client.post("/api/agent/do", json={"run_id": "run-0123456789", "action": action}).status_code == 422
+def test_a_competitor_is_looked_up_not_guessed(client):
+    # Without a draft (or keys) nothing is invented: no name.com
+    res = client.post("/api/competitor", json={"draft_id": "draft-0123456789", "query": "Kova Labs"})
+    assert res.status_code == 404
 
 
 def test_report_context_keeps_only_cited_sources():
