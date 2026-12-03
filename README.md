@@ -1,17 +1,32 @@
-# Little Claus: who was nice with their prices this year
+# Precedent: what your market did, and what happened next
 
 **Keenable × CREEM hackathon, main track.**
 
-A competitor just changed their prices. Should you follow, hold, or pounce? Founders of small software shops decide this blind. Little Claus answers with **precedents, not prophecies**:
+A founder deciding their next move (a price change, a launch, a push into a new market) usually decides blind. Precedent reads the market for them and answers with **precedents, not prophecies**: what competitors actually did over the last two years, what followed each move, and what that means for the founder now. Every claim links to its source.
 
-1. **Chimneys.** Keenable Search finds your competitors' pricing pages.
-2. **Past Christmases.** Keenable Time Machine reads each pricing page as it stood month by month over the last 18 months.
-3. **The list.** Every price rise, cut, new tier and removed free tier becomes a precedent. A move is **nice** if it held for 60 days and **naughty** if it was rolled back. We can't see a competitor's revenue, but we can see whether they kept the change.
-4. **Checking it twice.** Keenable fetches every pricing page **live** today, and a verdict that the live page contradicts is corrected on screen.
-5. **Your stocking.** Your own sales from CREEM, with each competitor's move pinned on the chart, and how your revenue moved in the two weeks after it.
-6. **The gift.** A pricing committee (CFO, Growth and Skeptic elves) picks one move, citing precedent ids. One click wraps it in CREEM: a discount code or a new plan, plus a sandbox checkout link. CREEM's `checkout.completed` webhook tells Claus each time the gift is opened.
+There is no questionnaire. The founder pastes their website, and **Claus**, their agent on the page, does the legwork and talks them through it.
 
-Claus walks between the six chimneys as the server streams each step, so the walk *is* the progress bar.
+## How it works
+
+1. **Your site.** Keenable Fetch reads the founder's site, and Claude writes the company profile (category, customers, model, pricing).
+2. **Your market.** Keenable Search finds the real competitors. The founder confirms or edits them with one click.
+3. **News.** For each competitor, five searches over two years: product, pricing, funding, team, deals. Every page gets an evidence id (`E12`).
+4. **Prices over time.** Keenable Time Machine reads each pricing page as archived. When Time Machine isn't enabled on the account, point-in-time search (`query_time`) reads what the index held on each date.
+5. **Moves and what followed.** Claude turns the sources into a timeline of moves (`M7`): launches, rounds, hiring, layoffs, positioning, partnerships, new markets and price changes. Each outcome (*held, grew, reversed, stalled, unclear, too recent*) is read only from sources dated after the move.
+6. **Checked twice.**
+   - Every move's sources must name the company.
+   - Keenable fetches each pricing page live today (`max_age_hours: 0`), and history the live page contradicts is corrected.
+   - Every recommendation must rest on moves that passed.
+7. **Your sales.** CREEM transactions show the founder's revenue in the 14 days after each competitor move.
+8. **Scenarios** (from Unicorn Oracle). Drivers are tagged PESTEL plus competition and rated for impact and uncertainty. The two most uncertain high-impact drivers become the axes of a 2×2 scenario matrix. Each scenario gets a probability, a best move and signposts to watch.
+9. **Three moves.** Each recommendation cites its precedents. Discounts, annual plans and new tiers start in the founder's CREEM store with one click.
+10. **Keep watching.** Keenable Monitors set up a page monitor on every competitor's pricing page and a news monitor per competitor. The watch is sold as a subscription through CREEM.
+
+## Backtest: why trust it?
+
+Tick **Backtest** and pick a past date. The whole analysis runs on the web **as it stood then**: every search uses `query_time`, so no later page can leak in, and the live check is skipped. Claus then searches what was published *after* that date and grades the old forecast:
+- which scenario actually happened;
+- whether each recommendation would have paid off.
 
 ## Judge it in 30 seconds
 
@@ -21,56 +36,57 @@ cd backend && python -m venv .venv && .venv/Scripts/pip install -r requirements-
 cd frontend && npm install && npm run dev   # http://localhost:5173
 ```
 
-Pick **demo market** and press **Send Claus out**. The demo uses four fictional companies and invented sales, says so on screen, and makes no API calls. In the demo:
-
-- Recapo raised Pro from 12 to 15 and kept it, so it's **nice**.
-- Minutemint cut Pro to 14 and rolled it back four months later, so it's **naughty**.
-- Echonote raised Pro to 13, and its archived pages say the rise held, but the **live page is back at 10**: checking twice flips the verdict.
-- The gift is a switch-over discount aimed at Recapo's users. Press **Wrap it in CREEM**.
-
-With keys, choose **live web** and describe your own store.
+With no keys, click a **recorded live run**. It replays a real run with its original pacing (sped up), and **Backtest** shows a forecast graded against what happened. With keys, paste any startup's website.
 
 ## How Keenable is used
 
-| Feature | Endpoint | What it gives Claus |
+| Feature | Endpoint | What it gives the founder |
 |---|---|---|
-| Search | `POST /v1/search` | Competitors' pricing pages, from a plain description of your product |
-| Time Machine versions | `POST /v1/time-machine/versions` | Every archived version of a pricing page, collapsed to one per month |
-| Time Machine fetch | `POST /v1/time-machine/fetch` (`as_of`) | The page as it stood on that date, so the price history can be read |
-| Point-in-time search | `POST /v1/search` (`site` + `query_time`) | Fallback when Time Machine isn't enabled: the competitor's site as the index saw it on each date |
-| Live fetch | `POST /v1/fetch` (`retrieval.max_age_hours: 0`) | Today's page, for checking every verdict twice |
-| `session_id` | search and Time Machine calls | Groups one run's calls; the report ends with a count of each |
+| Fetch | `POST /v1/fetch` | Reads the founder's own site, so there's no form to fill in |
+| Search | `POST /v1/search` (`exclude_domains`, `published_after`) | Competitors, then two years of each one's moves across five topics |
+| Point-in-time search | `POST /v1/search` (`query_time`, `site`) | Pricing pages as they stood month by month; the whole backtest |
+| Time Machine | `POST /v1/time-machine/versions`, `/fetch` | Archived pricing pages, used whenever the account has it enabled |
+| Live fetch | `POST /v1/fetch` (`max_age_hours: 0`) | Today's pricing pages, to correct stale history |
+| Monitors | `POST /v1/monitors` (`page` and `search`), `GET …/results`, `…/versions` | Keeps watching after the report: pricing-page changes and new moves |
+| `session_id` | every search | Groups one run's calls; the report ends with a count of each |
 
-Time Machine is a premium feature. If it isn't enabled on your Keenable organization (`403 time_machine_not_enabled`), Claus says so on screen and reads the history through point-in-time search instead. To enable it, contact support@keenable.ai.
+Time Machine is an Early Access feature. On our account it returns `403 time_machine_not_enabled`, so the app says so on screen and falls back to point-in-time search. To enable it, contact support@keenable.ai. SELECT is paid per query over x402 and isn't used.
 
 ## How CREEM is used
 
-| Feature | Endpoint | What it gives Claus |
+| Feature | Endpoint | What it does |
 |---|---|---|
-| Transactions | `GET /v1/transactions/search` | Your daily revenue, to measure what each competitor move did to you |
-| Discounts | `POST /v1/discounts` | The gift, when it's a discount code |
-| Products | `POST /v1/products` | The gift, when it's a new plan (annual or a new tier) |
-| Checkouts | `POST /v1/checkouts` | A sandbox checkout carrying the run id in `metadata` |
-| Webhooks | `checkout.completed`, `creem-signature` (HMAC-SHA256) | Counts how often the gift was opened and what it earned |
-| Business model | CREEM itself | Little Claus sells as a subscription for continuous watching, with credits for deep reports |
+| Transactions | `GET /v1/transactions/search` | The founder's revenue in the 14 days after each competitor move |
+| Discounts | `POST /v1/discounts` | Starts a recommended discount (e.g. a switch-over offer for a rival's users) |
+| Products | `POST /v1/products` | Starts a recommended annual plan or new tier |
+| Checkouts | `POST /v1/checkouts` | A checkout for the new offer, and one for the Watch subscription; `metadata` carries the run id |
+| Webhooks | `checkout.completed`, `creem-signature` (HMAC-SHA256) | Counts sales per run and per kind (discount, plan, watch), so a move's results come back to the report |
+| Business model | CREEM itself | Precedent sells continuous watching as a subscription |
 
-CREEM runs against the **sandbox** (`https://test-api.creem.io`) unless you change `CREEM_BASE_URL` on purpose.
+`CREEM_BASE_URL` defaults to the sandbox. A live key needs `https://api.creem.io`, and the UI warns that actions then create real objects in the store.
 
 ## Claude
 
-When credentials are available (an `ANTHROPIC_API_KEY`, or an `ant auth login` profile), Claude Opus 5.5 reads archived pricing pages into tiers with structured outputs, and runs the committee. Server-side refusal fallbacks are on for the committee call. Without Claude, a regex reader and a transparent rule-based committee take over, so a run never stops for want of a model. `CLAUS_USE_CLAUDE=0` forces the rules.
+Claude Opus 5.5 with structured outputs (Pydantic models via `messages.parse`) does the reading and reasoning:
+- the profile;
+- picking competitors;
+- reading price tables;
+- extracting moves and their outcomes;
+- the drivers, scenarios and recommendations (high effort, with server-side refusal fallbacks);
+- grading the backtest.
+
+The checks are deterministic code, not another model call.
 
 ## Honest limits
 
-- A **precedent is not a forecast**. "Held 3 of 4" comes with an 80% Wilson range, which is wide for small samples, and the UI shows it.
-- "Survived" is a proxy for success. A company can keep a bad price out of stubbornness.
-- Reading prices from archived pages is the fragile step. The regex fallback handles common layouts only, and Claude does much better.
-- Point-in-time search sees snippets, not whole pages, so its history is coarser than Time Machine's.
-- Revenue change around a competitor's move is correlation, shown as a pin on a chart, not a causal claim.
+- **A precedent is not a forecast.** "Worked in 3 of 5" comes with an 80% Wilson range, which is wide for small samples, and the UI shows it.
+- **Outcome is a proxy.** "Held" means the company kept the move, not that it made money.
+- **Point-in-time history is coarse.** Search snippets show part of a page, so with snippets only price changes on plans seen on both dates count; a plan missing from a snippet isn't counted as removed.
+- **Revenue around a move is correlation**, shown next to the move, not a causal claim.
 
 ## Configuration
 
-Copy `.env.example` to `.env` (or export the variables). Every service is optional.
+Copy `.env.example` to `.env`. You need `KEENABLE_API_KEY` and `ANTHROPIC_API_KEY` for live runs. CREEM is optional.
 
 ## Tests
 
@@ -78,8 +94,13 @@ Copy `.env.example` to `.env` (or export the variables). Every service is option
 cd backend && .venv/Scripts/python -m pytest -q
 ```
 
-The tests cover the naughty-or-nice rules (survival, rollbacks, the live audit, the Wilson range), the full demo run over the API, gift wrapping and the CREEM webhook signature.
+They cover:
+- outcomes of price histories, rollbacks and snippet-only histories;
+- the live correction;
+- the citation and recommendation checks;
+- the playbook ranges and the evidence ledger;
+- the CREEM webhook signature.
 
 ## Where it comes from
 
-Built at the hackathon. The shape (FastAPI streaming events, a Vue front end, evidence ids on every claim, an independent second check, recorded demo runs) follows ideas from our team's earlier project, Unicorn Oracle (Junction 2026). The code here was written for this project.
+Built at the hackathon. It merges two ideas: **Unicorn Oracle**, our team's Junction 2026 project (evidence ids on every claim, drivers, a 2×2 scenario matrix, an independent check, recorded runs), and **Precedent** (competitor moves, and what happened next). The code here was written for this project.

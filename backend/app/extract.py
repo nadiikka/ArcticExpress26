@@ -53,26 +53,14 @@ def heuristic_tiers(text: str) -> dict[str, float]:
     return tiers
 
 
-async def claude_tiers(client, model: str, page_text: str, company: str) -> dict[str, float] | None:
-    """Structured extraction with Claude. Returns None if Claude declines or fails."""
-    try:
-        response = await client.messages.parse(
-            model=model,
-            max_tokens=4000,
-            output_config={"effort": "low"},
-            output_format=Tiers,
-            messages=[{
-                "role": "user",
-                "content": (
-                    f"This is {company}'s pricing page, possibly an archived copy. List each pricing tier "
-                    "with its monthly price in the page's currency (0 for free; divide yearly-only prices "
-                    "by 12). Skip add-ons and enterprise 'contact us' tiers without a price.\n\n"
-                    f"<page>\n{page_text[:12000]}\n</page>"
-                ),
-            }],
-        )
-    except Exception:  # noqa: BLE001 - extraction falls back to the heuristic
+async def claude_tiers(claude, page_text: str, company: str) -> dict[str, float] | None:
+    """Structured extraction with Claude (an llm.Claude). None if Claude declines or fails."""
+    parsed = await claude.parse(Tiers, "You read pricing pages precisely.", (
+        f"This is text from {company}'s pricing page, possibly an archived copy or search snippets. "
+        "List each pricing plan with its monthly price in the page's currency (0 for free; divide "
+        "yearly-only prices by 12). Use the plan names exactly as written. Skip add-ons, badges "
+        "and enterprise 'contact us' plans without a price. If no plan prices appear, return none.\n\n"
+        f"<page>\n{page_text[:12000]}\n</page>"), max_tokens=3000)
+    if parsed is None:
         return None
-    if response.stop_reason == "refusal" or response.parsed_output is None:
-        return None
-    return {t.name.strip(): round(t.monthly_price, 2) for t in response.parsed_output.tiers if t.name.strip()}
+    return {t.name.strip(): round(t.monthly_price, 2) for t in parsed.tiers if t.name.strip()}

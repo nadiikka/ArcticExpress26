@@ -1,85 +1,76 @@
 <script setup>
+// The market as swim lanes: one lane per competitor, one dot per move, ringed by its outcome.
 import { computed } from 'vue'
 
-const props = defineProps({ revenue: Object, precedents: Array, demo: Boolean })
-const W = 1000, H = 240, PAD = 28
+const props = defineProps({ moves: Array, companies: Array, today: String, selected: String })
+const emit = defineEmits(['select'])
 
-const weeks = computed(() => {
-  const days = Object.entries(props.revenue || {}).sort(([a], [b]) => a.localeCompare(b))
+const W = 1000, LEFT = 150, LANE = 46, TOP = 30
+const day = (s) => new Date((s.length === 7 ? `${s}-15` : s.slice(0, 10)) + 'T00:00:00Z').getTime()
+const span = computed(() => {
+  const end = day(props.today)
+  const starts = props.moves.map((m) => day(m.date))
+  const start = Math.min(end - 400 * 864e5, ...starts)
+  return { start, end }
+})
+const x = (s) => LEFT + ((day(s) - span.value.start) / (span.value.end - span.value.start || 1)) * (W - LEFT - 20)
+const height = computed(() => TOP + props.companies.length * LANE + 10)
+const ticks = computed(() => {
   const out = []
-  for (let i = 0; i < days.length; i += 7) {
-    const chunk = days.slice(i, i + 7)
-    out.push({ day: chunk[0][0], value: chunk.reduce((s, [, v]) => s + v, 0) })
+  const d = new Date(span.value.start)
+  d.setUTCDate(1)
+  d.setUTCMonth(d.getUTCMonth() + 1)
+  while (d.getTime() <= span.value.end) {
+    if (d.getUTCMonth() % 3 === 0) {
+      const iso = d.toISOString().slice(0, 10)
+      out.push({ x: x(iso), label: d.toLocaleDateString('en', { month: 'short', year: '2-digit', timeZone: 'UTC' }) })
+    }
+    d.setUTCMonth(d.getUTCMonth() + 1)
   }
   return out
 })
-
-const t0 = computed(() => (weeks.value.length ? Date.parse(weeks.value[0].day) : 0))
-const t1 = computed(() => (weeks.value.length ? Date.parse(weeks.value.at(-1).day) : 1))
-const max = computed(() => Math.max(1, ...weeks.value.map((w) => w.value)) * 1.1)
-const x = (day) => PAD + ((Date.parse(day) - t0.value) / Math.max(1, t1.value - t0.value)) * (W - PAD * 2)
-const y = (v) => H - PAD - (v / max.value) * (H - PAD * 2)
-
-const line = computed(() => weeks.value.map((w, i) => `${i ? 'L' : 'M'}${x(w.day).toFixed(1)} ${y(w.value).toFixed(1)}`).join(' '))
-const area = computed(() => weeks.value.length ? `${line.value} L${x(weeks.value.at(-1).day)} ${H - PAD} L${x(weeks.value[0].day)} ${H - PAD}Z` : '')
-const pins = computed(() => (props.precedents || []).filter((p) => Date.parse(p.date) >= t0.value)
-  .map((p, i) => ({ ...p, px: x(p.date), lift: 18 + (i % 3) * 22 })))
-const months = computed(() => {
-  const out = []
-  const start = new Date(t0.value)
-  for (let d = new Date(start.getFullYear(), start.getMonth() + 1, 1); d.getTime() <= t1.value; d.setMonth(d.getMonth() + 3)) {
-    out.push({ px: x(d.toISOString().slice(0, 10)), label: d.toLocaleString('en', { month: 'short', year: '2-digit' }) })
-  }
-  return out
+const dots = computed(() => {
+  const lanes = Object.fromEntries(props.companies.map((c, i) => [c, i]))
+  const placed = []
+  return props.moves.filter((m) => m.company in lanes).map((m) => {
+    const cx = x(m.date)
+    const lane = lanes[m.company]
+    // nudge dots that would overlap in the same lane
+    const near = placed.filter((p) => p.lane === lane && Math.abs(p.cx - cx) < 14).length
+    placed.push({ lane, cx })
+    return { ...m, cx, cy: TOP + lane * LANE + LANE / 2 + (near % 2 ? -9 : near ? 9 : 0) }
+  })
 })
-const fmt = (v) => '€' + Math.round(v).toLocaleString('en')
+const ring = (o) => ({ held: '#1f6a50', grew: '#1f6a50', reversed: '#b8322a', stalled: '#b8322a' }[o] || '#9a8c7c')
 </script>
 
 <template>
-  <figure class="timeline">
-    <svg :viewBox="`0 0 ${W} ${H}`" role="img" aria-label="Your weekly revenue with competitors' pricing moves pinned on it">
-      <line v-for="m in months" :key="m.label" :x1="m.px" :x2="m.px" :y1="PAD - 6" :y2="H - PAD" class="grid" />
-      <text v-for="m in months" :key="'l' + m.label" :x="m.px" :y="H - 8" class="tick">{{ m.label }}</text>
-      <path :d="area" class="area" />
-      <path :d="line" class="line" />
-      <g v-for="p in pins" :key="p.id" class="pin" :class="p.verdict">
-        <line :x1="p.px" :x2="p.px" :y1="PAD + p.lift" :y2="H - PAD" />
-        <circle :cx="p.px" :cy="PAD + p.lift" r="11" />
-        <text :x="p.px" :y="PAD + p.lift + 4">{{ p.id }}</text>
-        <title>{{ p.id }} · {{ p.company }}: {{ p.label }} ({{ p.tier }}) on {{ p.date }}, {{ p.verdict }}</title>
-      </g>
-      <text :x="W - PAD" :y="y(weeks.at(-1)?.value || 0) - 10" class="last">{{ fmt(weeks.at(-1)?.value || 0) }}/wk</text>
-    </svg>
-    <figcaption>
-      <span><i class="sw rev" />your weekly revenue from CREEM<template v-if="demo"> (demo data)</template></span>
-      <span><i class="sw nice" />nice move</span>
-      <span><i class="sw naughty" />naughty move</span>
-      <span><i class="sw too_recent" />too soon to judge</span>
-    </figcaption>
-  </figure>
+  <svg class="timeline" :viewBox="`0 0 ${W} ${height}`" role="img" aria-label="Competitors' moves over time">
+    <g v-for="t in ticks" :key="t.x">
+      <line :x1="t.x" :x2="t.x" :y1="TOP - 8" :y2="height - 6" class="tick" />
+      <text :x="t.x" :y="TOP - 14" class="tick-label" text-anchor="middle">{{ t.label }}</text>
+    </g>
+    <g v-for="(c, i) in companies" :key="c">
+      <line :x1="LEFT" :x2="W - 10" :y1="TOP + i * LANE + LANE / 2" :y2="TOP + i * LANE + LANE / 2" class="lane" />
+      <text x="0" :y="TOP + i * LANE + LANE / 2 + 5" class="lane-label">{{ c }}</text>
+    </g>
+    <g v-for="m in dots" :key="m.id" class="dot" :class="{ on: selected === m.id }" tabindex="0"
+       @click="emit('select', m.id)" @keydown.enter="emit('select', m.id)">
+      <title>{{ m.id }} · {{ m.date }} · {{ m.title }} ({{ m.outcome_label }})</title>
+      <circle :cx="m.cx" :cy="m.cy" r="11" fill="none" :stroke="ring(m.outcome)" stroke-width="2.5"
+              :stroke-dasharray="['unclear', 'too_recent'].includes(m.outcome) ? '3 3' : 'none'" />
+      <circle :cx="m.cx" :cy="m.cy" r="6.5" :fill="`var(--k-${m.kind})`" />
+    </g>
+  </svg>
 </template>
 
 <style scoped>
-.timeline { margin: 0; }
-svg { width: 100%; height: auto; display: block; overflow: visible; }
-.grid { stroke: #ffffff14; }
-.tick { fill: var(--frost); font-family: var(--mono); font-size: 12px; text-anchor: middle; }
-.area { fill: #d6a6451c; }
-.line { fill: none; stroke: var(--gold); stroke-width: 2.5; stroke-linejoin: round; stroke-dasharray: 3000; stroke-dashoffset: 3000; animation: draw 2.2s var(--ease) forwards .2s; }
-@keyframes draw { to { stroke-dashoffset: 0; } }
-.pin line { stroke: currentColor; stroke-width: 1.5; stroke-dasharray: 3 4; opacity: .7; }
-.pin circle { fill: currentColor; stroke: var(--night); stroke-width: 3; }
-.pin text { fill: var(--snow); font-family: var(--mono); font-size: 10px; text-anchor: middle; font-weight: 500; }
-.pin { animation: drop .7s var(--ease) both; }
-.pin.nice { color: #3f9a74; }
-.pin.naughty { color: #d9473c; }
-.pin.too_recent { color: #7d8ea3; }
-@keyframes drop { from { transform: translateY(-24px); opacity: 0; } }
-.last { fill: var(--gold-soft); font-family: var(--mono); font-size: 12px; text-anchor: end; }
-figcaption { display: flex; flex-wrap: wrap; gap: 18px; font-size: 14px; color: var(--frost); margin-top: 10px; }
-.sw { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
-.sw.rev { background: var(--gold); border-radius: 2px; height: 3px; width: 16px; vertical-align: 3px; }
-.sw.nice { background: #3f9a74; }
-.sw.naughty { background: #d9473c; }
-.sw.too_recent { background: #7d8ea3; }
+.timeline { width: 100%; height: auto; display: block; overflow: visible; }
+.tick { stroke: #0000001a; stroke-dasharray: 2 4; }
+.tick-label { font-family: var(--mono); font-size: 12px; fill: var(--ink-soft); }
+.lane { stroke: #00000024; }
+.lane-label { font-family: var(--display); font-size: 17px; fill: var(--ink); }
+.dot { cursor: pointer; transition: transform .2s var(--ease); transform-box: fill-box; transform-origin: center; outline: none; }
+.dot:hover, .dot:focus-visible, .dot.on { transform: scale(1.35); }
+.dot.on circle:first-child { stroke-width: 3.5; }
 </style>

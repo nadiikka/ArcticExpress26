@@ -1,32 +1,40 @@
 <script setup>
 defineProps({ rows: Array })
-const pct = (v) => Math.round(v * 100)
+const emit = defineEmits(['move'])
 </script>
 
 <template>
-  <div class="book">
-    <div v-for="(r, i) in rows" :key="r.kind" class="row rise" :style="{ '--d': i }">
-      <div class="name">{{ r.label }}</div>
-      <div class="count mono">held {{ r.held }} of {{ r.tried }}</div>
-      <div class="bar" :title="`80% range ${pct(r.range[0])}–${pct(r.range[1])}%`">
-        <span class="range" :style="{ left: pct(r.range[0]) + '%', width: pct(r.range[1] - r.range[0]) + '%' }" />
-        <span class="dot" :style="{ left: pct(r.rate) + '%' }" />
+  <div class="playbook paper">
+    <p class="sub">Every kind of move your competitors made, how often it was followed by holding or growth, and an
+      honest 80% range: with a handful of cases, the range is wide.</p>
+    <div v-for="r in rows" :key="r.kind" class="row">
+      <div class="label"><i class="kind-dot" :style="{ '--c': `var(--k-${r.kind})` }" /> {{ r.label }}</div>
+      <div class="track" :title="`80% range ${Math.round(r.range[0] * 100)}–${Math.round(r.range[1] * 100)}%`">
+        <span class="range" :style="{ left: `${r.range[0] * 100}%`, width: `${(r.range[1] - r.range[0]) * 100}%`, '--c': `var(--k-${r.kind})` }" />
+        <span class="point" :style="{ left: `${r.rate * 100}%` }" />
       </div>
-      <div class="rng mono">{{ pct(r.range[0]) }}–{{ pct(r.range[1]) }}%</div>
-      <div class="refs">
-        <a v-for="id in r.precedents" :key="id" class="chip" :href="'#' + id">{{ id }}</a>
-      </div>
+      <div class="num mono">{{ r.worked }} of {{ r.tried }} worked</div>
+      <div class="ids"><a v-for="m in r.moves" :key="m" class="chip move" @click="emit('move', m)">{{ m }}</a></div>
     </div>
+    <p v-if="!rows.length" class="sub">Too few moves have an outcome yet to compare.</p>
+    <div class="scale mono"><span>0%</span><span>50%</span><span>100%</span></div>
   </div>
 </template>
 
 <style scoped>
-.row { display: grid; grid-template-columns: 1.3fr .8fr 1.6fr .7fr 1.2fr; gap: 14px; align-items: center; padding: 12px 0; border-bottom: 1px solid #ffffff14; }
-.name { font-family: var(--display); font-size: 18px; color: var(--paper); }
-.count, .rng { color: var(--frost); }
-.bar { position: relative; height: 10px; background: #ffffff12; border-radius: 999px; }
-.range { position: absolute; top: 0; bottom: 0; background: #d6a64555; border-radius: 999px; }
-.dot { position: absolute; top: 50%; width: 14px; height: 14px; border-radius: 50%; background: var(--gold); transform: translate(-50%, -50%); box-shadow: 0 0 0 3px var(--night); }
-.refs { display: flex; gap: 6px; flex-wrap: wrap; }
-@media (max-width: 760px) { .row { grid-template-columns: 1fr 1fr; } .bar { grid-column: 1 / -1; } }
+.playbook { padding: 20px 26px; }
+.sub { color: var(--ink-soft); margin: 0 0 12px; font-size: 16px; }
+.row { display: grid; grid-template-columns: 180px 1fr 130px; gap: 6px 16px; align-items: center; padding: 10px 0; border-top: 1px solid var(--rule); }
+.label { font-family: var(--display); font-size: 18px; display: flex; gap: 8px; align-items: center; }
+.track { position: relative; height: 16px; background: #0000000f; border-radius: 8px; }
+.range { position: absolute; top: 3px; bottom: 3px; background: color-mix(in srgb, var(--c) 45%, transparent); border-radius: 6px; }
+.point { position: absolute; top: -3px; width: 3px; height: 22px; background: var(--ink); transform: translateX(-1px); }
+.num { color: var(--ink-soft); text-align: right; }
+.ids { grid-column: 2 / 4; display: flex; gap: 4px; flex-wrap: wrap; }
+.scale { display: grid; grid-template-columns: 180px 1fr 130px; column-gap: 16px; color: var(--ink-soft); }
+.scale span:nth-child(1) { grid-column: 2; justify-self: start; }
+.scale span:nth-child(2) { grid-column: 2; justify-self: center; }
+.scale span:nth-child(3) { grid-column: 2; justify-self: end; }
+.scale span { grid-row: 1; }
+@media (max-width: 700px) { .row { grid-template-columns: 1fr; } .ids { grid-column: 1; } }
 </style>

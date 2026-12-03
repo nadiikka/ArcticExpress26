@@ -1,4 +1,3 @@
-from app import demo
 from app.extract import heuristic_tiers
 from app.precedents import Version, apply_audit, detect_changes, playbook, revenue_effect, wilson
 
@@ -50,21 +49,6 @@ def test_wilson_range_is_honest_for_small_samples():
 def test_revenue_effect():
     revenue = {f"2026-03-{d:02d}": 100.0 for d in range(1, 15)} | {f"2026-03-{d:02d}": 120.0 for d in range(15, 29)}
     assert revenue_effect(revenue, "2026-03-15") == 20.0
-
-
-def test_demo_market_tells_the_story():
-    changes = []
-    for name, versions in demo.histories().items():
-        changes += detect_changes(name, versions, start_id=len(changes) + 1)
-    live = demo.live_pages()
-    for c in changes:
-        apply_audit(c, live[c.company])
-    verdicts = {(c.company, c.kind): c.verdict for c in changes}
-    assert verdicts[("Recapo", "price_up")] == "nice"
-    assert verdicts[("Minutemint", "price_down")] == "naughty"
-    assert verdicts[("Scribblebot", "free_removed")] == "nice"
-    assert verdicts[("Echonote", "price_up")] == "naughty"  # caught by the audit
-    assert playbook(changes)
 
 
 def test_heuristic_reads_a_simple_pricing_page():

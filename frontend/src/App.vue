@@ -1,199 +1,460 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
-import { health, streamRun } from './api.js'
-import Rooftops from './components/Rooftops.vue'
-import Ledger from './components/Ledger.vue'
-import Timeline from './components/Timeline.vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { health, readSite, replay, runAnalysis } from './api.js'
+import Agent from './components/Agent.vue'
+import Evidence from './components/Evidence.vue'
+import MoveCard from './components/MoveCard.vue'
 import Playbook from './components/Playbook.vue'
-import GiftBox from './components/GiftBox.vue'
+import Recommendations from './components/Recommendations.vue'
+import Scenarios from './components/Scenarios.vue'
+import Timeline from './components/Timeline.vue'
+import Watch from './components/Watch.vue'
 
-const STATIONS = [
-  { key: 'chimneys', label: 'Chimneys', sub: 'find competitors' },
-  { key: 'past', label: 'Past Christmases', sub: 'Time Machine' },
-  { key: 'list', label: 'The list', sub: 'naughty or nice' },
-  { key: 'twice', label: 'Checking twice', sub: 'live audit' },
-  { key: 'sales', label: 'Your stocking', sub: 'CREEM sales' },
-  { key: 'gift', label: 'The gift', sub: 'into CREEM' },
-]
-
-const form = reactive({
-  product: 'An AI note-taker for sales calls',
-  niche: 'AI meeting notes',
-  price: '€12/mo',
-  question: 'A competitor changed prices. What should I do?',
-  competitors: '',
-  mode: 'demo',
-})
 const services = ref({})
-const running = ref(false)
+const phase = ref('start') // start | reading | confirm | running | report
+const url = ref('')
 const error = ref('')
+const draft = ref(null)
+const competitors = ref([])
+const newComp = ref('')
+const question = ref('')
+const backtest = reactive({ on: false, date: '2025-12-01' })
+const claus = ref("Hi, I'm Claus. Give me your website and I'll read your market for you: no forms.")
+const tab = ref('overview')
+const selected = ref('')
+const kindFilter = ref('')
 const r = reactive(fresh())
 
+const QUESTIONS = ['What should I do next?', 'Should I change my pricing?', 'How do I grow faster than them?',
+  'A competitor just made a move. How do I answer?']
+
 function fresh() {
-  return { runId: '', demo: false, current: '', note: "Tell me about your store and I'll do my rounds.", done: {},
-    competitors: [], precedents: [], audit: null, revenue: null, salesDemo: false, playbook: [], committee: null, usage: null }
+  return { runId: '', replay: false, profile: null, url: '', competitors: [], today: '', asOf: null, stations: [],
+    steps: {}, current: '', warn: [], moves: [], corrected: [], prices: [], sales: null, playbook: [],
+    analysis: null, hindsight: null, evidence: [], usage: null, done: false }
 }
 
-const precedents = computed(() => {
-  const audit = Object.fromEntries((r.audit?.items || []).map((a) => [a.id, a]))
-  const effects = r.revenue?.effects || {}
-  return r.precedents.map((p) => ({ ...p, ...(audit[p.id] || {}), revenue_effect_pct: effects[p.id] ?? p.revenue_effect_pct }))
-    .sort((a, b) => b.date.localeCompare(a.date))
-})
-const tally = computed(() => ({
-  nice: precedents.value.filter((p) => p.verdict === 'nice').length,
-  naughty: precedents.value.filter((p) => p.verdict === 'naughty').length,
-}))
+onMounted(async () => { services.value = await health() })
+
+async function read() {
+  error.value = ''
+  if (!url.value.trim()) return
+  phase.value = 'reading'
+  claus.value = `Reading ${url.value.replace(/^https?:\/\//, '')} and looking for your competitors…`
+  try {
+    draft.value = await readSite(url.value.trim())
+    competitors.value = draft.value.competitors.map((c) => ({ ...c }))
+    phase.value = 'confirm'
+    claus.value = `You're ${draft.value.profile.name}: ${draft.value.profile.one_liner.toLowerCase()} Did I get your competitors right? Remove anyone who isn't one.`
+  } catch (e) {
+    phase.value = 'start'
+    error.value = e.message
+    claus.value = "I couldn't read that one. Try another address, or watch a recorded run."
+  }
+}
+
+function addCompetitor() {
+  const v = newComp.value.trim()
+  if (!v) return
+  const host = v.replace(/^https?:\/\//, '').split('/')[0].replace(/^www\./, '')
+  const name = host.includes('.') ? host.split('.')[0].replace(/^./, (c) => c.toUpperCase()) : v
+  competitors.value.push({ name, url: host.includes('.') ? `https://${host}` : `https://${v.toLowerCase().replace(/\s+/g, '')}.com`, why: 'added by you', evidence: [] })
+  newComp.value = ''
+}
 
 function onEvent(e) {
   switch (e.type) {
-    case 'start': r.runId = e.run_id; r.demo = e.demo; break
-    case 'step':
-      if (e.status === 'start') { r.current = e.station; r.note = e.note }
-      if (e.status === 'done') { r.done = { ...r.done, [e.station]: e.note }; r.note = e.note }
+    case 'start':
+      Object.assign(r, { runId: e.run_id, replay: !!e.replay, profile: e.profile, url: e.url, competitors: e.competitors,
+        today: e.today, asOf: e.as_of, stations: e.stations })
       break
-    case 'competitors': r.competitors = e.items; break
-    case 'precedents': r.precedents = e.items; break
-    case 'audit': r.audit = e; break
-    case 'sales': r.revenue = e; r.salesDemo = e.demo; break
+    case 'step':
+      r.steps = { ...r.steps, [e.station]: { status: e.status === 'warn' ? (r.steps[e.station]?.status || 'start') : e.status, note: e.note } }
+      if (e.status === 'start') r.current = e.station
+      if (e.status === 'warn') r.warn.push(e.note)
+      if (e.claus) claus.value = e.claus
+      break
+    case 'prices': r.prices = e.items; break
+    case 'moves': r.moves = e.items; r.corrected = e.corrected; break
+    case 'sales': r.sales = e; break
     case 'playbook': r.playbook = e.rows; break
-    case 'committee': r.committee = e; r.note = e.gift.claus_says; break
+    case 'analysis': r.analysis = e; claus.value = e.claus_says; break
+    case 'hindsight': r.hindsight = e; claus.value = `Graded against what really happened: ${e.score}`; break
+    case 'evidence': r.evidence = e.items; break
     case 'usage': r.usage = e; break
+    case 'done': r.done = true; break
     case 'error': error.value = e.message; break
   }
 }
 
-async function send() {
+async function go() {
   error.value = ''
-  if (!form.product.trim() || !form.niche.trim()) { error.value = 'Tell Claus what you sell and in which niche.'; return }
   Object.assign(r, fresh())
-  running.value = true
-  r.note = 'Ho ho, off I go!'
+  phase.value = 'running'
+  tab.value = 'overview'
+  claus.value = "Off I go. This takes a minute or two: I'm reading two years of your market."
   try {
-    await streamRun({ ...form, competitors: form.competitors.split(',').map((s) => s.trim()).filter(Boolean) }, onEvent)
+    await runAnalysis({ draft_id: draft.value.draft_id, competitors: competitors.value, question: question.value,
+      as_of: backtest.on ? backtest.date : null }, onEvent)
   } catch (e) {
     error.value = e.message
-  } finally {
-    running.value = false
   }
+  phase.value = 'report'
 }
 
+async function watchRecorded(rec) {
+  error.value = ''
+  Object.assign(r, fresh())
+  phase.value = 'running'
+  tab.value = 'overview'
+  claus.value = `Replaying a real live run for ${rec.company}, sped up.`
+  try { await replay(rec.run_id, onEvent) } catch (e) { error.value = e.message }
+  phase.value = 'report'
+}
+
+function restart() {
+  phase.value = 'start'
+  Object.assign(r, fresh())
+  claus.value = 'Another one? Give me a website.'
+}
+
+// Navigation between claims and their sources
+async function cite(id) {
+  tab.value = 'evidence'
+  await nextTick()
+  flash(`ev-${id}`)
+}
+async function showMove(id) {
+  tab.value = 'moves'
+  kindFilter.value = ''
+  selected.value = id
+  await nextTick()
+  flash(`move-${id}`)
+}
+function flash(elId) {
+  const el = document.getElementById(elId)
+  if (!el) return
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  el.classList.remove('flash')
+  void el.offsetWidth
+  el.classList.add('flash')
+}
+
+const companies = computed(() => r.competitors.map((c) => c.name))
+const shownMoves = computed(() => [...r.moves].reverse().filter((m) => !kindFilter.value || m.kind === kindFilter.value))
+const kinds = computed(() => [...new Map(r.moves.map((m) => [m.kind, m.kind_label])).entries()])
+const usedEvidence = computed(() => {
+  const s = new Set()
+  r.moves.forEach((m) => [...m.evidence, ...m.outcome_evidence].forEach((e) => s.add(e)))
+  r.analysis?.drivers.forEach((d) => d.cites.forEach((c) => s.add(c)))
+  r.hindsight?.calls.forEach((c) => (c.why.match(/E\d+/g) || []).forEach((e) => s.add(e)))
+  return s
+})
+const stats = computed(() => {
+  const judged = r.moves.filter((m) => ['held', 'grew', 'reversed', 'stalled'].includes(m.outcome))
+  return {
+    moves: r.moves.length,
+    judged: judged.length,
+    worked: judged.filter((m) => ['held', 'grew'].includes(m.outcome)).length,
+    sourced: r.moves.filter((m) => m.check_status === 'sourced').length,
+  }
+})
 const usageLine = computed(() => {
   const u = r.usage
   if (!u) return ''
   const kn = u.keenable || {}
-  if (u.demo) return `demo market · no API calls · ${u.snapshots} snapshots · ${u.precedents} precedents · ${u.caught} caught twice · ${u.seconds}s`
-  const parts = [
-    `${kn.search || 0} Keenable searches`,
-    `${(kn.time_machine_versions || 0) + (kn.time_machine_fetch || 0)} Time Machine calls`,
-    `${kn.fetch || 0} live fetch`,
-    `${Object.values(u.creem || {}).reduce((a, b) => a + b, 0)} CREEM calls`,
-    `${u.claude || 0} Claude calls`,
-    `${u.snapshots} snapshots`, `${u.precedents} precedents`, `${u.caught} caught twice`, `${u.seconds}s`,
-  ]
-  return parts.join(' · ')
+  return [`${kn.search || 0} Keenable searches`, `${kn.fetch || 0} fetches`,
+    kn.time_machine_versions ? `${kn.time_machine_versions} Time Machine lookups` : '',
+    `${Object.values(u.creem || {}).reduce((a, b) => a + b, 0)} CREEM calls`, `${u.claude?.calls || 0} Claude calls`,
+    `${u.evidence} sources`, `${u.moves} moves`, `${u.seconds}s`].filter(Boolean).join(' · ')
 })
-
-onMounted(async () => {
-  services.value = await health()
-  if (services.value.keenable) form.mode = 'live'
-})
+const TABS = computed(() => [
+  ['overview', 'What to do'], ['moves', `Moves${r.moves.length ? ` · ${r.moves.length}` : ''}`],
+  ['scenarios', 'Scenarios'], ['playbook', 'What worked'], ...(r.hindsight ? [['hindsight', 'Hindsight']] : []),
+  ['evidence', `Sources${r.evidence.length ? ` · ${usedEvidence.value.size}` : ''}`], ['watch', 'Keep watching'],
+])
+const busy = computed(() => phase.value === 'reading' || (phase.value === 'running' && !r.done))
 </script>
 
 <template>
-  <div class="snow" aria-hidden="true" />
-  <header class="hero">
-    <p class="kicker rise mono" style="--d: 0">Keenable × CREEM · a pricing elf for small software shops</p>
-    <h1 class="rise" style="--d: 1">Little <span>Claus</span></h1>
-    <p class="lede rise" style="--d: 2">He knows which pricing moves were <em class="nice">nice</em> and which were <em class="naughty">naughty</em> this year,
-      checks it twice, and leaves the answer in your store.</p>
+  <header class="top">
+    <a class="brand" href="/" @click.prevent="restart"><span>P</span>recedent</a>
+    <span class="svc mono">Keenable {{ services.keenable ? 'on' : 'off' }} · Claude {{ services.claude ? 'on' : 'off' }} ·
+      CREEM {{ services.creem ? services.creem_mode : 'off' }}</span>
   </header>
 
-  <section class="rise" style="--d: 3">
-    <Rooftops :stations="STATIONS" :current="r.current" :done="r.done" :note="r.note" />
+  <!-- 1. Start: just a URL -->
+  <section v-if="phase === 'start' || phase === 'reading'" class="hero">
+    <p class="kicker mono rise">Keenable × CREEM · market intelligence for founders</p>
+    <h1 class="rise" style="--d: 1">What your market did,<br /><em>and what happened next.</em></h1>
+    <p class="lede rise" style="--d: 2">Paste your website. Claus reads two years of your competitors' moves: prices, launches,
+      rounds, hiring. He checks what followed each one, and turns the precedents into scenarios and three moves you can start
+      today. Every claim links to its source.</p>
+    <form class="url rise" style="--d: 3" @submit.prevent="read">
+      <input v-model="url" placeholder="yourcompany.com" aria-label="Your website" :disabled="phase === 'reading' || !services.live" />
+      <button class="btn gold" :disabled="phase === 'reading' || !services.live">{{ phase === 'reading' ? 'Reading…' : 'Read my market' }}</button>
+    </form>
+    <p v-if="!services.live" class="hint mono rise" style="--d: 4">Live mode needs KEENABLE_API_KEY and ANTHROPIC_API_KEY. The recorded runs below work without keys.</p>
+    <p v-if="error" class="err">{{ error }}</p>
+    <div v-if="services.recordings?.length" class="recorded rise" style="--d: 4">
+      <span class="mono">or watch a recorded live run:</span>
+      <button v-for="rec in services.recordings" :key="rec.run_id" class="rec-btn" @click="watchRecorded(rec)">
+        {{ rec.title }}</button>
+    </div>
+    <ol class="how rise" style="--d: 5">
+      <li><b>Search.</b> Keenable finds your competitors and two years of their news.</li>
+      <li><b>Back in time.</b> Point-in-time search reads their pricing pages as they stood, month by month.</li>
+      <li><b>What followed.</b> Every move gets an outcome, read only from what was published after it.</li>
+      <li><b>Checked twice.</b> Sources must name the company; today's live pages correct stale history.</li>
+      <li><b>Act.</b> Start the recommended move in your CREEM store, and keep Claus watching.</li>
+    </ol>
   </section>
 
-  <main>
-    <form class="brief paper rise" style="--d: 4" @submit.prevent="send">
-      <h2>Dear Claus,</h2>
-      <p class="letter">I sell <input v-model="form.product" aria-label="What you sell" class="w-xl" />
-        in <input v-model="form.niche" aria-label="Niche" class="w-md" />, at <input v-model="form.price" aria-label="Your price" class="w-sm" />.
-        My question: <input v-model="form.question" aria-label="Your question" class="w-xl" />
-        Keep an eye on <input v-model="form.competitors" aria-label="Competitors" placeholder="Recapo, https://…/pricing" class="w-lg" />.</p>
-      <div class="row">
-        <label class="mode"><input type="radio" value="demo" v-model="form.mode" /> demo market</label>
-        <label class="mode" :class="{ off: !services.keenable }"><input type="radio" value="live" v-model="form.mode" :disabled="!services.keenable" /> live web
-          <small v-if="!services.keenable">(add KEENABLE_API_KEY)</small></label>
-        <span class="svc mono">Keenable {{ services.keenable ? 'on' : 'off' }} · CREEM {{ services.creem ? services.creem_mode : 'off' }} · Claude {{ services.claude ? 'on' : 'off' }}</span>
-        <button class="send" :disabled="running">{{ running ? 'Claus is out…' : 'Send Claus out' }}</button>
+  <!-- 2. Confirm what Claus found -->
+  <section v-else-if="phase === 'confirm'" class="confirm">
+    <div class="paper card rise">
+      <p class="mono muted">Claus read {{ draft.url }}</p>
+      <h2>{{ draft.profile.name }}</h2>
+      <p class="one">{{ draft.profile.one_liner }}</p>
+      <dl class="facts">
+        <div><dt>Category</dt><dd>{{ draft.profile.category }}</dd></div>
+        <div><dt>Customers</dt><dd>{{ draft.profile.customers }}</dd></div>
+        <div><dt>Model</dt><dd>{{ draft.profile.business_model }}</dd></div>
+        <div><dt>Stage · region</dt><dd>{{ draft.profile.stage }} · {{ draft.profile.region }}</dd></div>
+        <div v-if="draft.profile.pricing.length"><dt>Your pricing</dt><dd>
+          {{ draft.profile.pricing.map((t) => `${t.name} ${t.monthly_price ?? 'custom'}`).join(' · ') }} {{ draft.profile.currency }}</dd></div>
+      </dl>
+
+      <h3>Competitors</h3>
+      <ul class="comps">
+        <li v-for="(c, i) in competitors" :key="c.url">
+          <div><b>{{ c.name }}</b> <span class="mono muted">{{ c.url.replace('https://', '') }}</span>
+            <p>{{ c.why }}</p></div>
+          <button class="rm" :aria-label="`Remove ${c.name}`" @click="competitors.splice(i, 1)">×</button>
+        </li>
+      </ul>
+      <form v-if="competitors.length < 6" class="add" @submit.prevent="addCompetitor">
+        <input v-model="newComp" placeholder="add a competitor: name or website" /><button class="btn ghost dark">Add</button>
+      </form>
+
+      <h3>Your question <span class="mono muted">optional</span></h3>
+      <div class="qs">
+        <button v-for="q in QUESTIONS" :key="q" type="button" :class="['q', { on: question === q }]" @click="question = question === q ? '' : q">{{ q }}</button>
       </div>
-      <p v-if="error" class="error">{{ error }}</p>
-    </form>
+      <input v-model="question" class="qin" placeholder="…or ask your own" />
 
-    <section v-if="r.revenue" class="block">
-      <header class="block-head rise"><h2>Your year, with their moves pinned on it</h2>
-        <p>Weekly revenue from your CREEM store. Each pin is a competitor's pricing change found with Keenable Time Machine.</p></header>
-      <Timeline class="rise" style="--d: 1" :revenue="r.revenue.revenue" :precedents="precedents" :demo="r.salesDemo" />
-    </section>
+      <label class="bt">
+        <input v-model="backtest.on" type="checkbox" />
+        <span><b>Backtest.</b> Run the analysis as if today were
+          <input v-model="backtest.date" type="date" :disabled="!backtest.on" max="2026-10-01" />, using only what the web
+          knew then. Then Claus grades the forecast against what actually happened.</span>
+      </label>
 
-    <section v-if="precedents.length" class="block">
-      <header class="block-head rise"><h2>The list <span class="tally mono">{{ tally.nice }} nice · {{ tally.naughty }} naughty</span></h2>
-        <p>A move is nice if it held for 60 days, naughty if it was rolled back. Then Claus checks each verdict twice against today's live page.</p></header>
-      <div class="paper sheet"><Ledger :items="precedents" /></div>
-    </section>
+      <div class="go">
+        <button class="btn ghost dark" @click="restart">Start over</button>
+        <button class="btn gold" :disabled="!competitors.length" @click="go">Read {{ competitors.length }} competitors</button>
+      </div>
+    </div>
+  </section>
 
-    <section v-if="r.playbook.length" class="block">
-      <header class="block-head rise"><h2>What tends to hold</h2>
-        <p>Every kind of move, how often it survived, and an honest 80% range for small samples.</p></header>
-      <Playbook :rows="r.playbook" />
-    </section>
+  <!-- 3. Running and the report -->
+  <section v-else class="report">
+    <div class="head">
+      <div>
+        <p class="mono muted-l">{{ r.url }} <template v-if="r.asOf">· backtest as of {{ r.asOf }}</template>
+          <template v-if="r.replay"> · recorded live run</template></p>
+        <h1>{{ r.profile?.name }} <span>vs {{ companies.join(', ') }}</span></h1>
+      </div>
+      <button class="btn ghost" @click="restart">New analysis</button>
+    </div>
 
-    <section v-if="r.committee" class="block">
-      <header class="block-head rise"><h2>What's in your stocking</h2></header>
-      <GiftBox :committee="r.committee" :run-id="r.runId" />
-    </section>
+    <ol class="stations">
+      <li v-for="s in r.stations" :key="s.key" :class="[r.steps[s.key]?.status, { now: r.current === s.key && !r.steps[s.key]?.status?.includes('done') }]">
+        <span class="dot" /><b>{{ s.label }}</b><span class="sub mono">{{ r.steps[s.key]?.note || s.sub }}</span>
+      </li>
+    </ol>
+    <p v-for="w in r.warn" :key="w" class="warn mono">⚠ {{ w }}</p>
+    <p v-if="error" class="err">{{ error }}</p>
 
-    <p v-if="usageLine" class="usage mono rise">{{ usageLine }}</p>
-  </main>
+    <div v-if="r.moves.length" class="stats rise">
+      <div><b>{{ stats.moves }}</b><span>moves found</span></div>
+      <div><b>{{ stats.judged }}</b><span>with a known outcome</span></div>
+      <div><b>{{ stats.worked }}</b><span>held or led to growth</span></div>
+      <div><b>{{ stats.sourced }}/{{ stats.moves }}</b><span>passed the source check</span></div>
+      <div v-if="r.corrected.length"><b>{{ r.corrected.length }}</b><span>corrected by live pages</span></div>
+    </div>
 
-  <footer class="mono">Little Claus shows precedents, not prophecies. Every verdict links to the snapshot it came from.</footer>
+    <nav v-if="r.moves.length" class="tabs">
+      <button v-for="[k, label] in TABS" :key="k" :class="{ on: tab === k }" @click="tab = k">{{ label }}</button>
+    </nav>
+
+    <div v-if="tab === 'overview' && r.moves.length" class="pane">
+      <div v-if="r.analysis" class="summary rise">
+        <p class="claus-says">“{{ r.analysis.claus_says }}”</p>
+        <p>{{ r.analysis.market_summary }}</p>
+      </div>
+      <div class="paper tl rise">
+        <Timeline :moves="r.moves" :companies="companies" :today="r.today" :selected="selected" @select="showMove" />
+        <div class="legend mono">
+          <span v-for="[k, label] in kinds" :key="k"><i class="kind-dot" :style="{ '--c': `var(--k-${k})` }" /> {{ label }}</span>
+          <span class="ring good">held / grew</span><span class="ring bad">reversed / trouble</span><span class="ring open">open</span>
+        </div>
+      </div>
+      <h2 v-if="r.analysis" class="sec">Three moves for {{ r.profile?.name }}</h2>
+      <Recommendations v-if="r.analysis" :recs="r.analysis.recommendations" :run-id="r.runId" :creem="services"
+                       @cite="cite" @move="showMove" @watch="tab = 'watch'" />
+      <p v-else-if="!r.done" class="wait mono">Scenarios and recommendations come last…</p>
+      <div v-if="r.sales" class="sales mono">
+        <template v-if="!r.sales.connected">Your sales: {{ r.sales.note }}.</template>
+        <template v-else-if="r.sales.empty">Your CREEM store has no sales yet, so revenue effects aren't shown. Once it does, every move gets "your revenue in the 14 days after".</template>
+        <template v-else>Your CREEM sales: {{ r.sales.last_30_days }} in the last 30 days, vs {{ r.sales.previous_30_days }} the 30 before.</template>
+      </div>
+    </div>
+
+    <div v-else-if="tab === 'moves'" class="pane">
+      <div class="paper tl"><Timeline :moves="r.moves" :companies="companies" :today="r.today" :selected="selected" @select="showMove" /></div>
+      <div class="filters">
+        <button :class="{ on: !kindFilter }" @click="kindFilter = ''">all</button>
+        <button v-for="[k, label] in kinds" :key="k" :class="{ on: kindFilter === k }" @click="kindFilter = k">
+          <i class="kind-dot" :style="{ '--c': `var(--k-${k})` }" /> {{ label }}</button>
+      </div>
+      <div class="paper list"><MoveCard v-for="m in shownMoves" :key="m.id" :move="m" @cite="cite" /></div>
+    </div>
+
+    <div v-else-if="tab === 'scenarios' && r.analysis" class="pane">
+      <Scenarios :analysis="r.analysis" :hindsight="r.hindsight" @cite="cite" @move="showMove" />
+    </div>
+
+    <div v-else-if="tab === 'playbook'" class="pane"><Playbook :rows="r.playbook" @move="showMove" /></div>
+
+    <div v-else-if="tab === 'hindsight' && r.hindsight" class="pane">
+      <div class="paper hs">
+        <p class="mono muted">Forecast made as of {{ r.asOf }}, graded against what was published after it</p>
+        <h2>{{ r.hindsight.score }}</h2>
+        <p>{{ r.hindsight.what_happened }}</p>
+        <ul>
+          <li v-for="c in r.hindsight.calls" :key="c.recommendation">
+            <span :class="['verdict', c.verdict]">{{ c.verdict.replace(/_/g, ' ') }}</span>
+            <b>{{ r.analysis?.recommendations[c.recommendation]?.title }}</b> {{ c.why }}
+          </li>
+        </ul>
+      </div>
+    </div>
+
+    <div v-else-if="tab === 'evidence'" class="pane"><Evidence :items="r.evidence" :used="usedEvidence" /></div>
+
+    <div v-else-if="tab === 'watch'" class="pane"><Watch :run-id="r.runId" :competitors="r.competitors" /></div>
+
+    <p v-if="usageLine" class="usage mono">{{ usageLine }}</p>
+  </section>
+
+  <Agent :message="claus" :busy="busy" />
+  <footer class="mono">Precedent shows precedents, not prophecies. Every claim links to its source.</footer>
 </template>
 
 <style scoped>
-.hero { max-width: 1100px; margin: 0 auto; padding: 56px 28px 0; }
-.kicker { color: var(--frost); margin: 0 0 6px; }
-h1 { font-size: clamp(64px, 11vw, 148px); line-height: .9; color: var(--paper); letter-spacing: -.02em; }
-h1 span { color: var(--gold); font-style: italic; }
-.lede { max-width: 640px; font-size: 22px; color: #d8e3ee; margin: 18px 0 0; }
-.lede em { font-style: normal; font-family: var(--display); }
-.lede .nice { color: #7fd1a8; }
-.lede .naughty { color: #ff8a7a; }
+.top { max-width: 1160px; margin: 0 auto; padding: 22px 28px 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.brand { font-family: var(--display); font-size: 24px; text-decoration: none; color: var(--paper); }
+.brand span { color: var(--gold); }
+.svc { color: var(--frost); }
 
-main { max-width: 1100px; margin: 0 auto; padding: 0 28px 40px; }
+.hero { max-width: 1160px; margin: 0 auto; padding: 60px 28px 40px; }
+.kicker { color: var(--frost); margin: 0 0 10px; }
+.hero h1 { font-size: clamp(44px, 7vw, 92px); line-height: .98; color: var(--paper); }
+.hero h1 em { color: var(--gold); }
+.lede { max-width: 700px; font-size: 21px; color: #d8e3ee; margin: 22px 0 0; }
+.url { display: flex; gap: 10px; margin-top: 30px; max-width: 640px; }
+.url input { flex: 1; font: inherit; font-size: 22px; padding: 12px 16px; border-radius: 6px; border: 1px solid #ffffff33;
+  background: #ffffff10; color: var(--snow); outline: none; transition: border-color .2s, background .2s; }
+.url input:focus { border-color: var(--gold); background: #ffffff18; }
+.hint { color: var(--frost); }
+.err { color: #ff9a8a; }
+.recorded { margin-top: 18px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; color: var(--frost); }
+.rec-btn { background: #ffffff12; border: 1px solid #ffffff2a; color: var(--paper); border-radius: 99px; padding: 5px 14px; font-size: 15px; transition: background .2s; }
+.rec-btn:hover { background: #ffffff22; }
+.how { list-style: none; padding: 0; margin: 56px 0 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; counter-reset: s; }
+.how li { counter-increment: s; font-size: 15.5px; color: #c9d6e3; border-top: 1px solid var(--line); padding-top: 12px; }
+.how li::before { content: counter(s, decimal-leading-zero); display: block; font-family: var(--mono); font-size: 12px; color: var(--gold); margin-bottom: 4px; }
+.how b { color: var(--paper); font-weight: 500; }
 
-.brief { margin-top: 26px; padding: 30px 34px 26px; }
-.brief h2 { font-size: 30px; }
-.letter { font-size: 20px; line-height: 2.05; margin: 10px 0 18px; }
-.letter input { font: inherit; font-style: italic; color: var(--wax-deep); background: transparent; border: 0; border-bottom: 1.5px dashed #a08a5e; padding: 0 4px; outline: none; transition: border-color .2s; }
-.letter input:focus { border-bottom-color: var(--wax); }
-.w-sm { width: 110px; } .w-md { width: 200px; } .w-lg { width: 300px; } .w-xl { width: 380px; max-width: 100%; }
-.row { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
-.mode { font-size: 16px; display: inline-flex; gap: 6px; align-items: center; }
-.mode.off { color: var(--ink-soft); }
-.mode small { font-size: 12px; }
-.svc { color: var(--ink-soft); }
-.send { margin-left: auto; background: var(--night); color: var(--gold-soft); border: 0; padding: 13px 26px; border-radius: 4px; font-family: var(--display); font-size: 19px; transition: transform .2s var(--ease), background .2s; }
-.send:hover:not(:disabled) { transform: translateY(-2px); background: var(--night-3); }
-.send:disabled { opacity: .7; cursor: default; }
-.error { color: var(--wax); margin: 10px 0 0; }
+.confirm { max-width: 860px; margin: 30px auto 80px; padding: 0 28px; }
+.card { padding: 28px 34px; }
+.card h2 { font-size: 40px; }
+.card h3 { font-size: 22px; margin-top: 22px; }
+.muted { color: var(--ink-soft); }
+.one { font-size: 20px; margin: 4px 0 10px; }
+.facts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 24px; margin: 0; }
+.facts dt { font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-soft); }
+.facts dd { margin: 0; font-size: 16px; }
+.comps { list-style: none; padding: 0; margin: 8px 0; }
+.comps li { display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; border-top: 1px solid var(--rule); }
+.comps p { margin: 0; font-size: 15px; color: var(--ink-soft); }
+.rm { background: none; border: 0; font-size: 22px; color: var(--ink-soft); align-self: center; }
+.rm:hover { color: var(--wax); }
+.add { display: flex; gap: 8px; }
+.add input, .qin { flex: 1; font: inherit; padding: 8px 12px; border: 1px solid var(--rule); border-radius: 6px; background: #fff8; }
+.qin { width: 100%; margin-top: 8px; }
+.btn.ghost.dark { color: var(--night); }
+.qs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.q { background: #fff8; border: 1px solid var(--rule); border-radius: 99px; padding: 4px 12px; font-size: 15px; color: var(--ink); }
+.q.on { background: var(--night); color: var(--gold-soft); border-color: var(--night); }
+.bt { display: flex; gap: 10px; align-items: flex-start; margin-top: 20px; padding: 12px 14px; background: #fff6; border-radius: 6px; font-size: 16px; }
+.bt input[type='checkbox'] { margin-top: 6px; }
+.bt input[type='date'] { font: inherit; font-size: 14px; }
+.go { display: flex; justify-content: space-between; margin-top: 22px; }
 
-.block { margin-top: 64px; }
-.block-head { margin-bottom: 18px; }
-.block-head h2 { font-size: 36px; color: var(--paper); }
-.block-head p { color: var(--frost); margin: 6px 0 0; max-width: 680px; }
-.tally { font-size: 15px; color: var(--gold); margin-left: 12px; vertical-align: middle; }
-.sheet { padding: 12px 30px 18px; }
+.report { max-width: 1160px; margin: 0 auto; padding: 26px 28px 60px; }
+.head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; }
+.head h1 { font-size: clamp(34px, 5vw, 56px); color: var(--paper); }
+.head h1 span { font-family: var(--body); font-style: italic; font-size: .45em; color: var(--frost); }
+.muted-l { color: var(--frost); margin: 0; }
+.btn.ghost { color: var(--paper); }
 
-.usage { margin-top: 40px; color: var(--frost); border-top: 1px solid #ffffff1a; padding-top: 14px; }
-footer { text-align: center; color: #7d8ea3; padding: 20px 0 40px; }
+.stations { list-style: none; padding: 0; margin: 22px 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stations li { border-top: 2px solid var(--line); padding-top: 10px; display: grid; gap: 2px; color: #8aa0b5; transition: border-color .4s, color .4s; }
+.stations .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.stations b { font-family: var(--display); font-weight: 400; font-size: 18px; }
+.stations .sub { font-size: 11.5px; }
+.stations li.start, .stations li.now { border-color: var(--gold); color: var(--gold-soft); }
+.stations li.now .dot { animation: pulse 1s infinite alternate; }
+.stations li.done { border-color: var(--pine); color: var(--paper); }
+@keyframes pulse { to { transform: scale(1.8); opacity: .5; } }
+.warn { color: var(--gold-soft); margin: 10px 0 0; }
+
+.stats { display: flex; gap: 34px; flex-wrap: wrap; margin: 28px 0 0; }
+.stats div { display: grid; }
+.stats b { font-family: var(--display); font-weight: 400; font-size: 40px; color: var(--paper); line-height: 1; }
+.stats span { color: var(--frost); font-size: 15px; }
+
+.tabs { display: flex; gap: 4px; margin: 28px 0 18px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.tabs button { background: none; border: 0; color: var(--frost); padding: 10px 14px; font-size: 17px; border-bottom: 2px solid transparent; margin-bottom: -1px; transition: color .2s; }
+.tabs button:hover { color: var(--paper); }
+.tabs button.on { color: var(--paper); border-bottom-color: var(--gold); }
+
+.pane { display: grid; gap: 18px; }
+.summary { max-width: 860px; }
+.claus-says { font-family: var(--display); font-size: 28px; line-height: 1.25; color: var(--paper); margin: 0 0 8px; }
+.summary p:last-child { color: #c9d6e3; margin: 0; }
+.tl { padding: 18px 22px 12px; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--ink-soft); margin-top: 6px; }
+.legend span { display: inline-flex; gap: 5px; align-items: center; }
+.ring::before { content: ''; width: 10px; height: 10px; border-radius: 50%; border: 2px solid; }
+.ring.good::before { border-color: var(--pine); } .ring.bad::before { border-color: var(--wax); } .ring.open::before { border-color: #9a8c7c; border-style: dashed; }
+.sec { font-size: 34px; color: var(--paper); margin-top: 18px; }
+.wait { color: var(--frost); }
+.sales { color: var(--frost); }
+.filters { display: flex; gap: 6px; flex-wrap: wrap; }
+.filters button { background: #ffffff10; border: 1px solid #ffffff22; color: var(--paper); border-radius: 99px; padding: 3px 12px; font-size: 14px; display: inline-flex; gap: 6px; align-items: center; }
+.filters button.on { background: var(--paper); color: var(--ink); }
+.list { padding: 4px 26px 12px; }
+.hs { padding: 24px 30px; }
+.hs h2 { font-size: 30px; margin: 6px 0; }
+.hs ul { list-style: none; padding: 0; }
+.hs li { padding: 10px 0; border-top: 1px solid var(--rule); }
+.verdict { font-family: var(--mono); font-size: 12px; padding: 1px 8px; border-radius: 99px; margin-right: 8px; background: #0000001a; }
+.verdict.paid_off { background: var(--pine); color: #fff; }
+.verdict.would_have_hurt { background: var(--wax); color: #fff; }
+.usage { margin-top: 36px; color: var(--frost); border-top: 1px solid var(--line); padding-top: 14px; }
+footer { text-align: center; color: #7d8ea3; padding: 20px 0 110px; }
+@media (max-width: 900px) { .how { grid-template-columns: 1fr 1fr; } .facts { grid-template-columns: 1fr; } }
 </style>

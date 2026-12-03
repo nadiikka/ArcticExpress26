@@ -1,5 +1,5 @@
 """Settings, read from the environment. Every service is optional: without its key the
-app runs that step in clearly labelled demo mode."""
+app says which step it skips."""
 
 from __future__ import annotations
 
@@ -36,11 +36,14 @@ class Settings:
     # Sandbox by default. Switch to https://api.creem.io only on purpose.
     creem_base_url: str = field(default_factory=lambda: _env("CREEM_BASE_URL", "https://test-api.creem.io"))
     creem_webhook_secret: str = field(default_factory=lambda: _env("CREEM_WEBHOOK_SECRET"))
+    # The founder's product: discounts and checkouts for recommendations attach to it
     creem_product_id: str = field(default_factory=lambda: _env("CREEM_PRODUCT_ID"))
+    # Claus's own subscription for continuous watching (falls back to CREEM_PRODUCT_ID)
+    creem_watch_product_id: str = field(default_factory=lambda: _env("CREEM_WATCH_PRODUCT_ID"))
     public_url: str = field(default_factory=lambda: _env("PUBLIC_URL", "http://localhost:5173"))
-    # Claude runs the pricing committee and reads old pricing pages. The SDK finds
+    # Claude reads pages, extracts moves and writes the analysis. The SDK finds
     # credentials itself (ANTHROPIC_API_KEY or an `ant auth login` profile);
-    # CLAUS_USE_CLAUDE=0 turns it off and the rule-based committee runs instead.
+    # CLAUS_USE_CLAUDE=0 turns it off (live analysis then needs it back on).
     use_claude: bool = field(default_factory=lambda: _env("CLAUS_USE_CLAUDE", "1") != "0")
     claude_model: str = field(default_factory=lambda: _env("CLAUS_MODEL", "claude-opus-5-5"))
     data_dir: Path = field(default_factory=lambda: Path(_env("DATA_DIR", str(Path(__file__).resolve().parent.parent / "data"))))

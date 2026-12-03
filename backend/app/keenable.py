@@ -62,18 +62,21 @@ class Keenable:
         return response.json()
 
     async def search(self, query: str, *, max_results: int = 10, site: str | None = None,
-                     published_after: str | None = None, query_time: str | None = None,
-                     snippet_max_length: int | None = None) -> list[dict[str, Any]]:
+                     published_after: str | None = None, published_before: str | None = None,
+                     query_time: str | None = None, snippet_max_length: int | None = None,
+                     exclude_domains: list[str] | None = None, objective: str | None = None) -> list[dict[str, Any]]:
         """query_time searches the web as it stood at that moment: no newer page is returned."""
         data = await self._post("/v1/search", {
             "query": query, "max_results": max_results, "site": site,
-            "published_after": published_after, "query_time": query_time,
-            "snippet_max_length": snippet_max_length,
+            "published_after": published_after, "published_before": published_before,
+            "query_time": query_time, "snippet_max_length": snippet_max_length,
+            "exclude_domains": exclude_domains or None, "objective": objective,
         }, "search")
         return [
             {"url": pick(r, "url"), "title": pick(r, "title", default=""),
              "snippet": pick(r, "snippet", "description", default=""),
-             "published_at": pick(r, "published_at", "published")}
+             "published_at": pick(r, "published_at", "published", "published_date", "date"),
+             "acquired_at": pick(r, "acquired_at")}
             for r in data.get("results", []) if pick(r, "url")
         ]
 
@@ -106,6 +109,22 @@ class Keenable:
         }, "time_machine_fetch")
         results = data.get("results", [])
         return _page(results[0]) if results else None
+
+
+    # Monitors: Claus keeps watching after the report (free on Keenable for now).
+
+    async def create_monitor(self, body: dict[str, Any]) -> dict[str, Any]:
+        return await self._post("/v1/monitors", body, "monitors_created", with_session=False)
+
+    async def monitor_feed(self, monitor_id: str, kind: str) -> list[dict[str, Any]]:
+        """New pages for a search monitor, or captured changes for a page monitor."""
+        self.usage["monitor_reads"] += 1
+        path = f"/v1/monitors/{monitor_id}/{'versions' if kind == 'page' else 'results'}"
+        response = await self._client.get(path)
+        if response.status_code >= 400:
+            raise KeenableError(f"Keenable {path} returned {response.status_code}", response.status_code)
+        data = response.json()
+        return data.get("data") or data.get("versions") or data.get("results") or []
 
 
 def _page(r: dict[str, Any]) -> dict[str, Any]:

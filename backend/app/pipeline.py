@@ -1,9 +1,9 @@
-"""Little Claus's round, as a stream of events. Each station is one step:
+"""The analysis as a stream of events, one station at a time.
 
-chimneys -> past -> list -> twice -> sales -> gift
+prepare(): the founder's URL -> profile and competitors (the founder confirms them).
+run():     market -> news -> prices -> moves -> check -> sales -> analysis [-> hindsight]
 
-The frontend moves Claus to the station named in each `step` event, so the walk is the
-real progress of the run, not an animation on a timer."""
+Claus, the assistant on the page, narrates each step from the `claus` field of the events."""
 
 from __future__ import annotations
 
@@ -12,274 +12,201 @@ import time
 import uuid
 from datetime import date, timedelta
 from typing import Any, AsyncIterator
-from urllib.parse import urlparse
 
-from . import demo
-from .committee import claude_committee, rule_committee
+from .analysis import analyse
+from .audit import check_citations, check_live, check_recommendations
+from .backtest import what_happened
 from .config import Settings
 from .creem import Creem, CreemError
+from .evidence import Ledger
 from .extract import claude_tiers, heuristic_tiers
 from .keenable import Keenable, KeenableError
-from .precedents import Version, apply_audit, daily_revenue, detect_changes, playbook, revenue_effect
+from .llm import make_claude
+from .moves import extract_moves, gather_news, number_moves, playbook, pricing_history, pricing_moves
+from .precedents import daily_revenue, revenue_effect
+from .profile import find_competitors, host_of, normalise_url, read_profile
 
-STATIONS = ["chimneys", "past", "list", "twice", "sales", "gift"]
-
-
-def step(station: str, status: str, note: str = "") -> dict[str, Any]:
-    return {"type": "step", "station": station, "status": status, "note": note}
-
-
-def _claude(settings: Settings):
-    if not settings.claude_live:
-        return None
-    try:
-        from anthropic import AsyncAnthropic
-        return AsyncAnthropic()
-    except Exception:  # noqa: BLE001 - no credentials: run without Claude
-        return None
+STATIONS = [
+    {"key": "news", "label": "News", "sub": "two years, five topics"},
+    {"key": "prices", "label": "Prices", "sub": "over time"},
+    {"key": "moves", "label": "Moves", "sub": "and what followed"},
+    {"key": "check", "label": "Check", "sub": "sources and live pages"},
+    {"key": "sales", "label": "Your sales", "sub": "from CREEM"},
+    {"key": "analysis", "label": "Scenarios", "sub": "and what to do"},
+]
+BACKTEST_STATION = {"key": "hindsight", "label": "Hindsight", "sub": "what really happened"}
 
 
-async def run(settings: Settings, brief: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+class NotReady(RuntimeError):
+    pass
+
+
+def step(station: str, status: str, note: str = "", claus: str = "") -> dict[str, Any]:
+    return {"type": "step", "station": station, "status": status, "note": note, "claus": claus}
+
+
+async def prepare(settings: Settings, url: str) -> dict[str, Any]:
+    """Read the founder's site and find competitors. Raises NotReady if a key is missing."""
+    claude = make_claude(settings)
+    if not settings.keenable_live or claude is None:
+        raise NotReady("Live analysis needs KEENABLE_API_KEY and ANTHROPIC_API_KEY")
+    ledger = Ledger()
+    draft_id = f"draft-{uuid.uuid4().hex[:10]}"
+    async with Keenable(settings, session_id=draft_id) as kn:
+        profile = await read_profile(kn, claude, url, ledger)
+        if profile is None:
+            raise NotReady("Couldn't read that site. Check the address and try again.")
+        competitors = await find_competitors(kn, claude, profile, url, ledger, settings.max_competitors)
+        usage = dict(kn.usage)
+    return {"draft_id": draft_id, "url": normalise_url(url), "profile": profile.model_dump(),
+            "competitors": competitors, "evidence": ledger.to_list(),
+            "usage": {"keenable": usage, "claude": dict(claude.usage)}}
+
+
+async def run(settings: Settings, draft: dict[str, Any], competitors: list[dict[str, Any]], question: str,
+              as_of: str | None) -> AsyncIterator[dict[str, Any]]:
     run_id = f"run-{uuid.uuid4().hex[:10]}"
     started = time.monotonic()
-    live = settings.keenable_live and brief.get("mode") != "demo"
-    yield {"type": "start", "run_id": run_id, "demo": not live, "brief": brief, "stations": STATIONS}
-    if live:
-        async for event in _live(settings, brief, run_id, started):
-            yield event
-    else:
-        async for event in _demo(settings, brief, run_id, started):
-            yield event
+    claude = make_claude(settings)
+    profile = draft["profile"]
+    today = date.fromisoformat(as_of) if as_of else date.today()
+    since = today - timedelta(days=settings.history_days)
+    stations = STATIONS + ([BACKTEST_STATION] if as_of else [])
+    yield {"type": "start", "run_id": run_id, "profile": profile, "url": draft["url"], "competitors": competitors,
+           "question": question, "as_of": as_of, "today": today.isoformat(), "stations": stations}
+    if claude is None or not settings.keenable_live:
+        yield {"type": "error", "message": "Live analysis needs KEENABLE_API_KEY and ANTHROPIC_API_KEY"}
+        return
 
-
-async def _demo(settings: Settings, brief: dict[str, Any], run_id: str, started: float) -> AsyncIterator[dict[str, Any]]:
-    pause = 0.0 if brief.get("fast") else 1.6
-    yield step("chimneys", "start", "Peeking down chimneys (demo market: fictional companies)")
-    await asyncio.sleep(pause)
-    yield {"type": "competitors", "items": demo.COMPETITORS}
-    yield step("chimneys", "done", f"{len(demo.COMPETITORS)} competitors found")
-
-    yield step("past", "start", "Reading past Christmases with Time Machine")
-    await asyncio.sleep(pause)
-    histories = demo.histories()
-    for name, versions in histories.items():
-        yield {"type": "history", "company": name, "versions": [v.__dict__ for v in versions]}
-    yield step("past", "done", f"{sum(len(v) for v in histories.values())} snapshots read")
-
-    # Demo mode makes no API calls, so it reports none.
-    usage = {"keenable": {}, "creem": {}, "claude": 0, "demo": True}
-    async for event in _assemble(settings, brief, run_id, started, histories, demo.live_pages(),
-                                 demo.revenue(), True, usage, pause):
-        yield event
-
-
-async def _live(settings: Settings, brief: dict[str, Any], run_id: str, started: float) -> AsyncIterator[dict[str, Any]]:
-    claude = _claude(settings)
-    claude_calls = 0
+    ledger = Ledger(draft.get("evidence"))
+    sem = asyncio.Semaphore(4)  # Keenable allows 5 calls at once; keep one spare
+    moves: list[dict[str, Any]] = []
     async with Keenable(settings, session_id=run_id) as kn:
-        yield step("chimneys", "start", "Peeking down chimneys with Keenable Search")
-        try:
-            competitors = await _find_competitors(kn, brief, settings.max_competitors)
-        except KeenableError as exc:
-            yield {"type": "error", "message": str(exc)}
-            return
-        yield {"type": "competitors", "items": competitors}
-        yield step("chimneys", "done", f"{len(competitors)} competitors found")
+        # News: five topics per competitor, as the web stood on `today` in a backtest
+        yield step("news", "start", f"Searching {len(competitors)} competitors across five topics",
+                   f"Reading what {', '.join(c['name'] for c in competitors[:3])} did since {since:%B %Y}…")
+        counts = await asyncio.gather(*(gather_news(kn, c, ledger, since=since, as_of=today if as_of else None, sem=sem)
+                                        for c in competitors))
+        yield step("news", "done", f"{sum(counts)} articles and pages")
 
-        yield step("past", "start", "Reading past Christmases with Keenable Time Machine")
-        histories: dict[str, list[Version]] = {}
-        partial: set[str] = set()  # histories read from snippets, not whole archived pages
-        sem = asyncio.Semaphore(4)  # Keenable allows 5 calls at once; keep one spare
+        # Prices over time
+        yield step("prices", "start", "Reading pricing pages over time",
+                   "Now their pricing pages, month by month.")
+        histories = await asyncio.gather(*(pricing_history(kn, claude, c, ledger, today=today,
+                                                           days=settings.history_days,
+                                                           snapshots=settings.snapshots_per_competitor, sem=sem)
+                                           for c in competitors))
+        if any(partial for _, partial in histories) and kn.usage.get("time_machine_versions"):
+            yield step("prices", "warn", "Time Machine isn't enabled on this Keenable account: "
+                       "read prices from point-in-time search instead")
+        for comp, (versions, partial) in zip(competitors, histories):
+            moves.extend(pricing_moves(comp, versions, ledger, partial))
+        yield {"type": "prices", "items": [{"company": c["name"], "partial": p,
+                                            "versions": [{"date": v.snapshot_at, "tiers": v.tiers} for v in vs]}
+                                           for c, (vs, p) in zip(competitors, histories)]}
+        yield step("prices", "done", f"{sum(len(v) for v, _ in histories)} price snapshots")
 
-        async def read_tiers(text: str, company: str) -> dict[str, float]:
-            nonlocal claude_calls
-            tiers = None
-            if claude is not None:
-                claude_calls += 1
-                tiers = await claude_tiers(claude, settings.claude_model, text, company)
-            return tiers or heuristic_tiers(text)
+        # Moves and what followed
+        yield step("moves", "start", "Turning sources into a timeline of moves",
+                   "Lining up who did what, and what happened next.")
+        found = await asyncio.gather(*(extract_moves(claude, c, ledger, today) for c in competitors))
+        for f in found:
+            moves.extend(f)
+        number_moves(moves)
+        yield step("moves", "done", f"{len(moves)} moves")
 
-        async def archived(comp: dict[str, str], today: date) -> list[Version]:
-            """Time Machine: the pricing page itself, month by month."""
-            async with sem:
-                found = await kn.versions(comp["url"], date_from=(today - timedelta(days=settings.history_days)).isoformat(),
-                                          date_to=today.isoformat())
-            versions: list[Version] = []
-            for v in _spread(found, settings.snapshots_per_competitor):
-                async with sem:
-                    try:
-                        page = await kn.page_as_of(comp["url"], v["snapshot_at"])
-                    except KeenableError:
-                        continue
-                if page and page["content"]:
-                    tiers = await read_tiers(page["content"], comp["name"])
-                    if tiers:
-                        versions.append(Version(snapshot_at=v["snapshot_at"][:10], tiers=tiers, source_url=comp["url"]))
-            return versions
-
-        async def point_in_time(comp: dict[str, str], today: date) -> list[Version]:
-            """Without Time Machine: search the web as it stood on each date (query_time),
-            restricted to the competitor's site, and read prices from what was indexed then."""
-            host = urlparse(comp["url"]).netloc.removeprefix("www.")
-            n = settings.snapshots_per_competitor
-            dates = [today - timedelta(days=round(settings.history_days * (n - 1 - i) / (n - 1))) for i in range(n)]
-            versions: list[Version] = []
-            for day in dates:
-                async with sem:
-                    try:
-                        results = await kn.search(f"{comp['name']} pricing plans and monthly prices", site=host,
-                                                  query_time=day.isoformat(), max_results=5, snippet_max_length=1500)
-                    except KeenableError:
-                        continue
-                text = "\n\n".join(f"## {r['title']}\n{r['snippet']}" for r in results)
-                if text.strip():
-                    tiers = await read_tiers(text, comp["name"])
-                    if tiers:
-                        versions.append(Version(snapshot_at=day.isoformat(), tiers=tiers, source_url=results[0]["url"]))
-            return versions
-
-        async def one(comp: dict[str, str]) -> tuple[str, list[Version], str]:
-            today = date.today()
-            try:
-                return comp["name"], await archived(comp, today), ""
-            except KeenableError as exc:
-                if exc.code != "time_machine_not_enabled":
-                    return comp["name"], [], str(exc)
-            return comp["name"], await point_in_time(comp, today), "tm_off"
-
-        results = await asyncio.gather(*(one(c) for c in competitors))
-        if any(err == "tm_off" for _, _, err in results):
-            yield step("past", "warn", "Time Machine isn't enabled on this Keenable account: reading point-in-time search instead")
-        for name, versions, err in results:
-            if err == "tm_off":
-                partial.add(name)
-            if err and err != "tm_off":
-                yield step("past", "warn", f"{name}: {err}")
-            histories[name] = versions
-            yield {"type": "history", "company": name, "versions": [v.__dict__ for v in versions]}
-        yield step("past", "done", f"{sum(len(v) for v in histories.values())} snapshots read")
-
-        live_tiers: dict[str, dict[str, float]] = {}
-        try:
-            pages = await kn.fetch([c["url"] for c in competitors], max_age_hours=0, max_chars=12000)
-        except KeenableError:
-            pages = []
-        by_url = {p["url"].rstrip("/"): p for p in pages}
-        for comp in competitors:
-            page = by_url.get(comp["url"].rstrip("/"))
-            if not page or not page["content"]:
-                continue
-            live_tiers[comp["name"]] = await read_tiers(page["content"], comp["name"])
+        # Check it twice
+        yield step("check", "start", "Checking every source, then today's live pages",
+                   "Checking it twice: do the sources really say this?")
+        check_citations(moves, ledger)
+        corrected: list[str] = []
+        if not as_of:  # a backtest must not peek at today
+            live_tiers = await _live_tiers(kn, claude, competitors, ledger)
+            corrected = check_live(moves, live_tiers)
+        weak = sum(m["check_status"] == "weak" for m in moves)
+        yield {"type": "moves", "items": moves, "corrected": corrected}
+        yield step("check", "done", f"{len(moves) - weak} sourced, {weak} weak"
+                   + (f", {len(corrected)} corrected by the live page" if corrected else ""))
         keenable_usage = dict(kn.usage)
 
-    revenue, sales_demo, creem_usage = {}, True, {}
-    if settings.creem_live:
-        try:
-            async with Creem(settings) as creem:
-                revenue = daily_revenue(await creem.transactions(product_id=settings.creem_product_id or None))
-                creem_usage = dict(creem.usage)
-                sales_demo = False
-        except CreemError:
-            revenue = {}
-    if not revenue:
-        revenue, sales_demo = demo.revenue(), True
+        # Your sales from CREEM
+        yield step("sales", "start", "Reading your sales in CREEM", "Now your own numbers.")
+        sales, creem_usage = await _sales(settings, moves, today)
+        yield {"type": "sales", **sales}
+        yield step("sales", "done", sales["note"])
 
-    usage = {"keenable": keenable_usage, "creem": creem_usage, "claude": claude_calls, "demo": False}
-    async for event in _assemble(settings, brief, run_id, started, histories, live_tiers, revenue,
-                                 sales_demo, usage, 0.0, claude, partial):
-        yield event
+        book = playbook(moves)
+        yield {"type": "playbook", "rows": book}
 
+        # Drivers, scenarios, recommendations
+        yield step("analysis", "start", "Drivers, scenarios and three recommendations",
+                   "Thinking it through: the forces, four futures, and your best moves.")
+        result = await analyse(claude, profile=profile, competitors=competitors, moves=moves, playbook=book,
+                               sales={k: v for k, v in sales.items() if k != "daily"}, question=question, as_of=as_of)
+        if result is None:
+            yield {"type": "error", "message": "The analysis step failed. The moves above are still valid."}
+        else:
+            data = result.model_dump()
+            check_recommendations(data["recommendations"], moves)
+            yield {"type": "analysis", **data}
+            yield step("analysis", "done", data["recommendations"][0]["title"] if data["recommendations"] else "done",
+                       data["claus_says"])
 
-async def _assemble(settings: Settings, brief: dict[str, Any], run_id: str, started: float,
-                    histories: dict[str, list[Version]], live_tiers: dict[str, dict[str, float]],
-                    revenue: dict[str, float], sales_demo: bool, usage: dict[str, Any], pause: float,
-                    claude=None, partial: set[str] | None = None) -> AsyncIterator[dict[str, Any]]:
-    yield step("list", "start", "Writing the naughty-or-nice list")
-    await asyncio.sleep(pause)
-    changes = []
-    for name, versions in histories.items():
-        changes.extend(detect_changes(name, versions, start_id=len(changes) + 1,
-                                      partial=name in (partial or set())))
-    nice = sum(c.verdict == "nice" for c in changes)
-    naughty = sum(c.verdict == "naughty" for c in changes)
-    yield {"type": "precedents", "items": [c.to_dict() for c in changes]}
-    yield step("list", "done", f"{len(changes)} moves: {nice} nice, {naughty} naughty")
+            if as_of:
+                yield step("hindsight", "start", f"Searching what happened after {as_of}",
+                           "Now the fun part: was I right?")
+                hindsight = await what_happened(kn, claude, competitors, ledger, as_of, data, sem)
+                if hindsight:
+                    yield {"type": "hindsight", **hindsight.model_dump()}
+                    yield step("hindsight", "done", hindsight.score)
+                else:
+                    yield step("hindsight", "warn", "Nothing published after that date to grade against")
+        keenable_usage = dict(kn.usage)
 
-    yield step("twice", "start", "Checking it twice against the live pages")
-    await asyncio.sleep(pause)
-    caught = []
-    for c in changes:
-        before = c.verdict
-        apply_audit(c, live_tiers.get(c.company))
-        if before != c.verdict:
-            caught.append(c.id)
-    yield {"type": "audit", "items": [{"id": c.id, "audit": c.audit, "verdict": c.verdict} for c in changes], "caught": caught}
-    yield step("twice", "done", f"{len(caught)} verdict{'s' if len(caught) != 1 else ''} corrected" if caught else "every verdict confirmed")
-
-    yield step("sales", "start", "Reading your sales in CREEM")
-    await asyncio.sleep(pause)
-    for c in changes:
-        c.revenue_effect_pct = revenue_effect(revenue, c.date)
-    book = playbook(changes)
-    yield {"type": "sales", "revenue": revenue, "demo": sales_demo,
-           "effects": {c.id: c.revenue_effect_pct for c in changes}}
-    yield {"type": "playbook", "rows": book}
-    yield step("sales", "done", "demo sales" if sales_demo else f"{len(revenue)} days of sales")
-
-    yield step("gift", "start", "The committee is choosing a gift")
-    await asyncio.sleep(pause)
-    items = [c.to_dict() for c in changes]
-    committee = None
-    claude = claude if claude is not None else (_claude(settings) if not usage.get("demo") else None)
-    if claude is not None:
-        committee = await claude_committee(claude, settings.claude_model, brief, items, book)
-        usage["claude"] = usage.get("claude", 0) + 1
-    by = "claude" if committee is not None else "rules"
-    committee = committee or rule_committee(brief, items, book)
-    yield {"type": "committee", **committee.model_dump(), "by": by}
-    yield step("gift", "done", committee.gift.title)
-
-    usage["seconds"] = round(time.monotonic() - started, 1)
-    usage["snapshots"] = sum(len(v) for v in histories.values())
-    usage["precedents"] = len(changes)
-    usage["caught"] = len(caught)
-    yield {"type": "usage", **usage}
+    yield {"type": "evidence", "items": ledger.to_list()}
+    yield {"type": "usage", "keenable": keenable_usage, "creem": creem_usage, "claude": dict(claude.usage),
+           "seconds": round(time.monotonic() - started, 1), "moves": len(moves),
+           "evidence": len(ledger.items), "corrected": len(corrected)}
     yield {"type": "done", "run_id": run_id}
 
 
-async def _find_competitors(kn: Keenable, brief: dict[str, Any], limit: int) -> list[dict[str, str]]:
-    named = [c.strip() for c in brief.get("competitors", []) if c.strip()]
-    out: list[dict[str, str]] = []
-    seen: set[str] = set()
-
-    def add(url: str, name: str | None = None) -> None:
-        host = urlparse(url).netloc.removeprefix("www.")
-        if not host or host in seen:
-            return
-        seen.add(host)
-        path = url if "pricing" in url else f"https://{host}/pricing"
-        out.append({"name": name or host.split(".")[0].title(), "url": path})
-
-    for name in named:
-        if name.startswith("http"):
-            add(name)
+async def _live_tiers(kn: Keenable, claude, competitors: list[dict[str, Any]], ledger: Ledger) -> dict[str, dict[str, float]]:
+    urls = [f"https://{host_of(c['url'])}/pricing" for c in competitors]
+    try:
+        pages = await kn.fetch(urls, max_age_hours=0, max_chars=12000)
+    except KeenableError:
+        return {}
+    by_host = {host_of(p["url"]): p for p in pages if p["content"]}
+    out: dict[str, dict[str, float]] = {}
+    for comp in competitors:
+        page = by_host.get(host_of(comp["url"]))
+        if not page:
             continue
-        results = await kn.search(f"official pricing page of {name}", max_results=3)
-        if results:
-            add(results[0]["url"], name)
-    if len(out) < limit:
-        query = (f"pricing page of a {brief.get('niche', 'software')} product that competes with "
-                 f"{brief.get('product', 'a startup')}: plans and monthly prices")
-        for r in await kn.search(query, max_results=15):
-            if len(out) >= limit:
-                break
-            add(r["url"])
-    return out[:limit]
+        ledger.add(url=page["url"], title=f"{comp['name']} pricing, live today", snippet=page["content"][:1500],
+                   published_at=date.today().isoformat(), company=comp["name"], topic="live", source="live")
+        out[comp["name"]] = (await claude_tiers(claude, page["content"], comp["name"])) or heuristic_tiers(page["content"])
+    return out
 
 
-def _spread(items: list[dict[str, Any]], n: int) -> list[dict[str, Any]]:
-    items = sorted(items, key=lambda v: v["snapshot_at"])
-    if len(items) <= n:
-        return items
-    step_size = (len(items) - 1) / (n - 1)
-    return [items[round(i * step_size)] for i in range(n)]
+async def _sales(settings: Settings, moves: list[dict[str, Any]], today: date) -> tuple[dict[str, Any], dict[str, int]]:
+    if not settings.creem_live:
+        return {"connected": False, "note": "CREEM not connected", "daily": {}}, {}
+    try:
+        async with Creem(settings) as creem:
+            transactions = await creem.transactions(product_id=settings.creem_product_id or None)
+            usage = dict(creem.usage)
+    except CreemError:
+        return {"connected": False, "note": "CREEM didn't answer", "daily": {}}, {}
+    revenue = {d: v for d, v in daily_revenue(transactions).items() if d <= today.isoformat()}
+    if not revenue:
+        return {"connected": True, "empty": True, "daily": {}, "note": "no sales in your CREEM store yet"}, usage
+    for m in moves:
+        try:
+            m["revenue_effect_pct"] = revenue_effect(revenue, m["date"][:10] if len(m["date"]) >= 10 else f"{m['date'][:7]}-01")
+        except ValueError:
+            pass
+    last30 = sum(v for d, v in revenue.items() if d > (today - timedelta(days=30)).isoformat())
+    prev30 = sum(v for d, v in revenue.items() if (today - timedelta(days=60)).isoformat() < d <= (today - timedelta(days=30)).isoformat())
+    return {"connected": True, "empty": False, "daily": revenue, "last_30_days": round(last30, 2),
+            "previous_30_days": round(prev30, 2), "orders": len(transactions),
+            "note": f"{len(transactions)} transactions"}, usage

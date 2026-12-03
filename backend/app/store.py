@@ -1,4 +1,4 @@
-"""Reports and gift counters, kept as JSON files under DATA_DIR."""
+"""Drafts, reports, watches and CREEM counters, kept as JSON files under DATA_DIR."""
 
 from __future__ import annotations
 
@@ -10,39 +10,68 @@ from typing import Any
 
 _lock = asyncio.Lock()
 RUN_ID = re.compile(r"^run-[a-f0-9]{10}$")
+DRAFT_ID = re.compile(r"^draft-[a-f0-9]{10}$")
+RECORDED = Path(__file__).resolve().parent / "recorded"
 
 
-def _runs(data_dir: Path) -> Path:
-    path = data_dir / "runs"
+def _dir(data_dir: Path, kind: str) -> Path:
+    path = data_dir / kind
     path.mkdir(parents=True, exist_ok=True)
     return path
 
 
-async def save_run(data_dir: Path, run_id: str, payload: dict[str, Any]) -> None:
+async def save(data_dir: Path, kind: str, item_id: str, payload: dict[str, Any]) -> None:
     async with _lock:
-        (_runs(data_dir) / f"{run_id}.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        (_dir(data_dir, kind) / f"{item_id}.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
 
-def load_run(data_dir: Path, run_id: str) -> dict[str, Any] | None:
-    if not RUN_ID.match(run_id):
+def load(data_dir: Path, kind: str, item_id: str) -> dict[str, Any] | None:
+    pattern = DRAFT_ID if kind == "drafts" else RUN_ID
+    if not pattern.match(item_id):
         return None
-    path = _runs(data_dir) / f"{run_id}.json"
+    path = _dir(data_dir, kind) / f"{item_id}.json"
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
 
-async def bump_gift(data_dir: Path, run_id: str, amount: float, demo: bool) -> dict[str, Any]:
+def load_run(data_dir: Path, run_id: str) -> dict[str, Any] | None:
+    return load(data_dir, "runs", run_id) or recorded_run(run_id)
+
+
+def recorded_run(run_id: str) -> dict[str, Any] | None:
+    """Recorded live runs ship with the app, so the demo works with no keys."""
+    if not RUN_ID.match(run_id):
+        return None
+    for path in RECORDED.glob("*.json"):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if data.get("run_id") == run_id:
+            return data
+    return None
+
+
+def recordings() -> list[dict[str, Any]]:
+    out = []
+    for path in sorted(RECORDED.glob("*.json")):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        start = next((e for e in data["events"] if e["type"] == "start"), {})
+        out.append({"name": path.stem, "run_id": data["run_id"], "company": start.get("profile", {}).get("name"),
+                    "url": start.get("url"), "as_of": start.get("as_of"), "title": data.get("title", path.stem)})
+    return out
+
+
+async def bump_sale(data_dir: Path, run_id: str, amount: float, kind: str) -> dict[str, Any]:
     async with _lock:
-        path = data_dir / "gifts.json"
+        path = data_dir / "sales.json"
         stats = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-        row = stats.setdefault(run_id, {"opened": 0, "revenue": 0.0, "demo": demo})
-        row["opened"] += 1
+        row = stats.setdefault(run_id, {"orders": 0, "revenue": 0.0, "kinds": {}})
+        row["orders"] += 1
         row["revenue"] = round(row["revenue"] + amount, 2)
+        row["kinds"][kind] = row["kinds"].get(kind, 0) + 1
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(stats), encoding="utf-8")
         return row
 
 
-def gift_stats(data_dir: Path, run_id: str) -> dict[str, Any]:
-    path = data_dir / "gifts.json"
+def sale_stats(data_dir: Path, run_id: str) -> dict[str, Any]:
+    path = data_dir / "sales.json"
     stats = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    return stats.get(run_id, {"opened": 0, "revenue": 0.0})
+    return stats.get(run_id, {"orders": 0, "revenue": 0.0, "kinds": {}})

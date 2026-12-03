@@ -6,52 +6,58 @@ from dataclasses import replace
 import pytest
 from fastapi.testclient import TestClient
 
-from app.config import get_settings
+from app import store
+from app.config import Settings, get_settings
 from app.creem import verify_signature
 from app.main import app
 
 
 @pytest.fixture
 def client(tmp_path):
-    settings = replace(get_settings(), data_dir=tmp_path, keenable_api_key="", creem_api_key="",
+    settings = replace(Settings(), data_dir=tmp_path, keenable_api_key="", creem_api_key="", creem_product_id="",
                        creem_webhook_secret="whsec_test", use_claude=False)
     app.dependency_overrides[get_settings] = lambda: settings
     yield TestClient(app)
     app.dependency_overrides.clear()
 
 
-def events(response):
-    return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+def test_without_keys_reading_a_site_says_what_is_missing(client):
+    res = client.post("/api/profile", json={"url": "example.com"})
+    assert res.status_code == 409
+    assert "KEENABLE_API_KEY" in res.json()["detail"]
 
 
-def test_demo_run_walks_every_station(client):
-    r = client.post("/api/run", json={"product": "Meeting notes AI", "niche": "AI meeting notes", "fast": True})
-    assert r.status_code == 200
-    evs = events(r)
-    done = [e["station"] for e in evs if e["type"] == "step" and e["status"] == "done"]
-    assert done == ["chimneys", "past", "list", "twice", "sales", "gift"]
-    audit = next(e for e in evs if e["type"] == "audit")
-    assert audit["caught"], "the demo shows the audit catching a verdict"
-    committee = next(e for e in evs if e["type"] == "committee")
-    assert committee["by"] == "rules" and committee["gift"]["kind"] == "discount"
-    run_id = evs[-1]["run_id"]
-    assert client.get(f"/api/runs/{run_id}").status_code == 200
-
-    wrapped = client.post("/api/gift/wrap", json={"run_id": run_id}).json()
-    assert wrapped["demo"] and wrapped["code"].startswith("CLAUS-")
-    assert client.post("/api/gift/demo-open", json={"run_id": run_id}).json()["opened"] == 1
-    assert client.get(f"/api/gift/{run_id}").json()["opened"] == 1
+def test_a_recorded_run_replays_to_the_end(client):
+    recordings = client.get("/api/health").json()["recordings"]
+    if not recordings:
+        pytest.skip("no recorded runs shipped")
+    with client.stream("GET", f"/api/replay/{recordings[0]['run_id']}?speed=1000") as res:
+        events = [json.loads(line[6:]) for line in res.iter_lines() if line.startswith("data: ")]
+    types = [e["type"] for e in events]
+    assert types[0] == "start" and types[-1] == "done"
+    assert {"moves", "analysis", "evidence"} <= set(types)
+    moves = next(e for e in events if e["type"] == "moves")["items"]
+    evidence = {e["id"] for e in next(e for e in events if e["type"] == "evidence")["items"]}
+    assert all(set(m["evidence"]) <= evidence for m in moves)  # every move points at real sources
 
 
-def test_webhook_needs_a_valid_signature(client):
-    body = json.dumps({"eventType": "checkout.completed", "object": {"metadata": {"claus_run": "run-0123456789"},
-                                                                     "order": {"amount": 1500}}}).encode()
-    assert client.post("/api/creem/webhook", content=body, headers={"creem-signature": "nope"}).status_code == 401
+def test_acting_needs_creem(client):
+    recordings = store.recordings()
+    if not recordings:
+        pytest.skip("no recorded runs shipped")
+    res = client.post("/api/act", json={"run_id": recordings[0]["run_id"], "index": 0})
+    assert res.status_code in (409, 404)
+
+
+def test_webhook_counts_a_sale_per_run_and_kind(client):
+    body = json.dumps({"eventType": "checkout.completed", "object": {
+        "metadata": {"claus_run": "run-0123456789", "kind": "watch"}, "order": {"amount": 1900}}}).encode()
     sig = hmac.new(b"whsec_test", body, hashlib.sha256).hexdigest()
-    assert client.post("/api/creem/webhook", content=body, headers={"creem-signature": sig}).status_code == 200
-    assert client.get("/api/gift/run-0123456789").json() == {"opened": 1, "revenue": 15.0, "demo": False}
+    assert client.post("/api/creem/webhook", content=body, headers={"creem-signature": "bad"}).status_code == 401
+    assert client.post("/api/creem/webhook", content=body, headers={"creem-signature": sig}).json() == {"ok": True}
+    assert client.get("/api/sales/run-0123456789").json() == {"orders": 1, "revenue": 19.0, "kinds": {"watch": 1}}
 
 
 def test_signature_helper():
-    assert not verify_signature(b"{}", None, "s")
-    assert verify_signature(b"{}", hmac.new(b"s", b"{}", hashlib.sha256).hexdigest(), "s")
+    assert verify_signature(b"x", hmac.new(b"k", b"x", hashlib.sha256).hexdigest(), "k")
+    assert not verify_signature(b"x", None, "k")
