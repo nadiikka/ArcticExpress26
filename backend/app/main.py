@@ -31,7 +31,7 @@ from .creem import Creem, CreemError, verify_signature
 from .evidence import Ledger
 from .keenable import Keenable, KeenableError
 from .llm import make_claude
-from .pipeline import NotReady, prepare, run
+from .pipeline import NotFound, NotReady, prepare, run
 from .profile import find_company, host_of
 
 app = FastAPI(title="Precedent")
@@ -80,6 +80,23 @@ def _sse(event: dict[str, Any]) -> str:
     return f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
 
 
+def plain(exc: KeenableError) -> str:
+    """What the founder sees when Keenable fails: never a status code or a raw response."""
+    log.warning("Keenable failed: %s", exc)
+    if exc.status in (401, 403):
+        return "Reading the web isn't switched on here right now. Watch a recorded run instead."
+    if exc.status == 429:
+        return "We're reading a lot of the web right now. Wait a minute and try again."
+    if exc.status in (400, 404, 422):
+        return "We couldn't open that address. Check it's typed like yourcompany.com and try again."
+    return "We couldn't reach the web just now. Please try again in a minute."
+
+
+def plain_creem(exc: Exception) -> str:
+    log.warning("CREEM failed: %s", exc)
+    return "CREEM didn't answer as expected just now. Please try again in a minute."
+
+
 @app.get("/api/health")
 async def health(settings: SettingsDep) -> dict[str, Any]:
     return {"keenable": settings.keenable_live, "creem": settings.creem_live,
@@ -94,8 +111,10 @@ async def profile(req: ProfileRequest, settings: SettingsDep) -> dict[str, Any]:
         draft = await prepare(settings, req.url)
     except NotReady as exc:
         raise HTTPException(409, str(exc)) from exc
+    except NotFound as exc:
+        raise HTTPException(422, str(exc)) from exc
     except KeenableError as exc:
-        raise HTTPException(502, str(exc)) from exc
+        raise HTTPException(502, plain(exc)) from exc
     await store.save(settings.data_dir, "drafts", draft["draft_id"], draft)
     return draft
 
@@ -113,9 +132,14 @@ async def add_competitor(req: CompetitorRequest, settings: SettingsDep) -> dict[
         async with Keenable(settings, session_id=req.draft_id) as kn:
             found = await find_company(kn, make_claude(settings), req.query, draft["profile"], ledger)
     except KeenableError as exc:
-        raise HTTPException(502, str(exc)) from exc
+        raise HTTPException(502, plain(exc)) from exc
     if not found:
-        raise HTTPException(404, f"Couldn't find a website for '{req.query}'. Paste its address instead.")
+        query = req.query.strip()
+        if "." in query and " " not in query:
+            message = f"We couldn't open {query}. Check the address is right and the site is online."
+        else:
+            message = f"We couldn't find a website for {query}. Check the spelling, or paste its address instead."
+        raise HTTPException(404, message)
     draft["evidence"] = ledger.to_list()
     await store.save(settings.data_dir, "drafts", req.draft_id, draft)
     return found
@@ -245,7 +269,7 @@ async def _store_action(settings: Settings, run_id: str, tag: str, action: dict[
                                                    metadata={"claus_run": run_id, "kind": kind},
                                                    success_url=_back_url(settings, run_id, kind))
     except CreemError as exc:
-        raise HTTPException(502, str(exc)) from exc
+        raise HTTPException(502, plain_creem(exc)) from exc
     mine = store.load(settings.data_dir, "actions", run_id) or {"run_id": run_id, "items": []}
     item = {"id": f"Y{len(mine['items']) + 1}", "tag": tag, "kind": kind, "title": action["title"],
             "code": discount_code, "discount_id": discount_id, "product_id": product_id,
@@ -333,7 +357,7 @@ async def _start_watch(settings: Settings, run_id: str) -> dict[str, Any]:
                     {"id": page["id"], "kind": "page", "company": comp["name"], "url": f"https://{host}/pricing"},
                     {"id": news["id"], "kind": "search", "company": comp["name"]}]
     except KeenableError as exc:
-        raise HTTPException(502, str(exc)) from exc
+        raise HTTPException(502, plain(exc)) from exc
     await store.save(settings.data_dir, "watches", run_id, watch_data)
     return watch_data
 
@@ -363,7 +387,7 @@ async def watch(req: WatchRequest, settings: SettingsDep) -> dict[str, Any]:
                 product_id=await _watch_product(settings, creem), request_id=f"{req.run_id}-watch-{secrets.token_hex(2)}",
                 metadata={"claus_run": req.run_id, "kind": "watch"}, success_url=_back_url(settings, req.run_id, "watch"))
     except CreemError as exc:
-        raise HTTPException(502, str(exc)) from exc
+        raise HTTPException(502, plain_creem(exc)) from exc
     return {"started": False, "pay_url": checkout.get("checkout_url"), "price": _price()}
 
 
@@ -383,7 +407,7 @@ async def verify_watch(req: VerifyRequest, settings: SettingsDep) -> dict[str, A
             checkout = await creem.checkout(req.checkout_id)
             watch_product = await _watch_product(settings, creem)
     except CreemError as exc:
-        raise HTTPException(502, str(exc)) from exc
+        raise HTTPException(502, plain_creem(exc)) from exc
     product = checkout.get("product")
     product_id = product.get("id") if isinstance(product, dict) else product
     if checkout.get("status") != "completed" or product_id != watch_product \
@@ -408,7 +432,7 @@ async def watch_portal(run_id: str, settings: SettingsDep) -> dict[str, Any]:
         async with Creem(settings) as creem:
             return {"url": await creem.billing_portal(watch_data["customer_id"])}
     except CreemError as exc:
-        raise HTTPException(502, str(exc)) from exc
+        raise HTTPException(502, plain_creem(exc)) from exc
 
 
 async def _feed(settings: Settings, watch_data: dict[str, Any]) -> list[dict[str, Any]]:

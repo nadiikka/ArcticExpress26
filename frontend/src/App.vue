@@ -30,6 +30,20 @@ const r = reactive(fresh())
 const returnCheckout = ref('') // back from a CREEM checkout for Watch
 const movesKey = ref(0)
 
+// While the site is read (one request, no stream), Claus walks these roofs on a timer
+const READING = [
+  { key: 'site', label: 'Your site', sub: 'Keenable reads your homepage and pricing' },
+  { key: 'profile', label: 'Your profile', sub: 'Claude writes down what you sell' },
+  { key: 'search', label: 'Your market', sub: 'Keenable searches for competitors' },
+  { key: 'pick', label: 'Competitors', sub: 'Claude picks the closest ones' },
+]
+const READING_SAYS = ['Knock knock! Reading your website…', 'Writing down what you sell, and to whom…',
+  'Searching the web for your competitors…', 'Picking the closest ones. Nearly there…']
+const READING_AT = [0, 6000, 14000, 24000]
+const readAt = ref(0)
+const readDone = computed(() => Object.fromEntries(READING.slice(0, readAt.value).map((s) => [s.key, 'done'])))
+let readTimers = []
+
 const QUESTIONS = ['What should I do next?', 'Should I change my pricing?', 'How do I grow faster than them?',
   'A competitor just made a move. How do I answer?']
 
@@ -59,6 +73,8 @@ async function read() {
   error.value = ''
   if (!url.value.trim()) return
   phase.value = 'reading'
+  readAt.value = 0
+  readTimers = READING_AT.slice(1).map((ms, i) => setTimeout(() => { readAt.value = i + 1 }, ms))
   try {
     draft.value = await readSite(url.value.trim())
     competitors.value = draft.value.competitors.map((c) => ({ ...c }))
@@ -66,6 +82,8 @@ async function read() {
   } catch (e) {
     phase.value = 'start'
     error.value = e.message
+  } finally {
+    readTimers.forEach(clearTimeout)
   }
 }
 
@@ -202,8 +220,13 @@ const doneNotes = computed(() => Object.fromEntries(Object.entries(r.steps).filt
       today. Every claim links to its source.</p>
     <form class="url rise" style="--d: 3" @submit.prevent="read">
       <input v-model="url" placeholder="yourcompany.com" aria-label="Your website" :disabled="phase === 'reading' || !services.live" />
-      <button class="btn gold" :disabled="phase === 'reading' || !services.live">{{ phase === 'reading' ? 'Reading…' : 'Read my market' }}</button>
+      <button class="btn gold" :class="{ busy: phase === 'reading' }" :disabled="phase === 'reading' || !services.live">
+        <template v-if="phase === 'reading'">Reading<span class="dots"><i>.</i><i>.</i><i>.</i></span></template>
+        <template v-else>Read my market</template>
+      </button>
     </form>
+    <Rooftops v-if="phase === 'reading'" class="reading-roofs" :stations="READING" :current="READING[readAt].key"
+              :done="readDone" :note="READING_SAYS[readAt]" />
     <p v-if="!services.live" class="hint mono rise" style="--d: 4">Live analysis isn't switched on here yet. Watch one of the recorded runs below.</p>
     <p v-if="error" class="err">{{ error }}</p>
     <div v-if="services.recordings?.length" class="recorded rise" style="--d: 4">
@@ -246,7 +269,7 @@ const doneNotes = computed(() => Object.fromEntries(Object.entries(r.steps).filt
       </ul>
       <form v-if="competitors.length < 6" class="add" @submit.prevent="addCompetitor">
         <input v-model="newComp" placeholder="add a competitor: name or website" :disabled="adding" />
-        <button class="btn ghost dark" :disabled="adding || !newComp.trim()">{{ adding ? 'Looking it up…' : 'Add' }}</button>
+        <button class="btn ghost dark" :disabled="adding || !newComp.trim()"><template v-if="adding">Looking it up<span class="dots"><i>.</i><i>.</i><i>.</i></span></template><template v-else>Add</template></button>
       </form>
       <p v-if="addError" class="add-err">{{ addError }}</p>
 
@@ -379,6 +402,16 @@ const doneNotes = computed(() => Object.fromEntries(Object.entries(r.steps).filt
 .hint { color: var(--frost); }
 .pricing { color: var(--gold-soft); margin-top: 18px; }
 .err { color: #ff9a8a; }
+.btn.busy { position: relative; overflow: hidden; opacity: 1; cursor: progress; }
+.btn.busy::after { content: ''; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 20%, #ffffff66 50%, transparent 80%);
+  transform: translateX(-100%); animation: shimmer 1.4s ease-in-out infinite; }
+@keyframes shimmer { to { transform: translateX(100%); } }
+.dots i { font-style: normal; animation: dot 1.2s infinite; opacity: .2; }
+.dots i:nth-child(2) { animation-delay: .2s; }
+.dots i:nth-child(3) { animation-delay: .4s; }
+@keyframes dot { 30% { opacity: 1; } 60%, 100% { opacity: .2; } }
+.reading-roofs { margin-top: 28px; max-width: 900px; animation: fade-in .5s ease-out; }
+@keyframes fade-in { from { opacity: 0; transform: translateY(10px); } }
 .recorded { margin-top: 18px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; color: var(--frost); }
 .rec-btn { background: #ffffff12; border: 1px solid #ffffff2a; color: var(--paper); border-radius: 99px; padding: 5px 14px; font-size: 15px; transition: background .2s; }
 .rec-btn:hover { background: #ffffff22; }

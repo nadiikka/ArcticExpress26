@@ -3,7 +3,7 @@ async function stream(path, init, onEvent) {
   const res = await fetch(path, init)
   if (!res.ok || !res.body) {
     const data = await res.json().catch(() => ({}))
-    throw new Error(data.detail || `The run didn't start (${res.status})`)
+    throw new Error(typeof data.detail === 'string' ? data.detail : "The report didn't start. Please try again.")
   }
   const reader = res.body.getReader()
   const decoder = new TextDecoder()
@@ -25,7 +25,7 @@ async function stream(path, init, onEvent) {
 async function post(path, body) {
   const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : `Request failed (${res.status})`)
+  if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Something went wrong. Please try again.')
   return data
 }
 

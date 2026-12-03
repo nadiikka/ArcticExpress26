@@ -64,10 +64,21 @@ def normalise_url(url: str) -> str:
     return url if "://" in url else f"https://{url}"
 
 
+def looks_like_address(url: str) -> bool:
+    """yourcompany.com or https://yourcompany.com/page: a host with a dot and no spaces."""
+    host = host_of(url.strip())
+    return " " not in url.strip() and "." in host and not host.startswith(".") and not host.endswith(".")
+
+
 async def read_profile(kn: Keenable, claude: Claude, url: str, ledger: Ledger) -> Profile | None:
     url = normalise_url(url)
     root = f"https://{host_of(url)}"
-    pages = await kn.fetch(list(dict.fromkeys([url, f"{root}/pricing"])), max_chars=9000)
+    try:
+        pages = await kn.fetch(list(dict.fromkeys([url, f"{root}/pricing"])), max_chars=9000)
+    except KeenableError as exc:
+        if exc.status in (400, 404, 422):  # an address Keenable can't open
+            return None
+        raise
     text = []
     for page in pages:
         if page["content"] and not page["error"]:
@@ -139,7 +150,10 @@ async def find_company(kn: Keenable, claude: Claude | None, query: str, profile:
     looks_like_site = "." in query and " " not in query
     if looks_like_site:
         host = host_of(query)
-        pages = await kn.fetch([f"https://{host}"], max_chars=3000)
+        try:
+            pages = await kn.fetch([f"https://{host}"], max_chars=3000)
+        except KeenableError:
+            return None
         page = next((p for p in pages if p["content"] and not p["error"]), None)
         if not page:
             return None

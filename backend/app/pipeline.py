@@ -25,7 +25,7 @@ from .keenable import Keenable, KeenableError
 from .llm import make_claude
 from .moves import extract_moves, gather_news, number_moves, playbook, pricing_history, pricing_moves
 from .precedents import daily_revenue, revenue_effect
-from .profile import find_competitors, host_of, normalise_url, read_profile
+from .profile import find_competitors, host_of, looks_like_address, normalise_url, read_profile
 
 STATIONS = [
     {"key": "news", "label": "News", "sub": "two years, five topics"},
@@ -42,6 +42,10 @@ class NotReady(RuntimeError):
     pass
 
 
+class NotFound(RuntimeError):
+    """The founder's address can't be read: said in plain words, shown as is."""
+
+
 def step(station: str, status: str, note: str = "", claus: str = "") -> dict[str, Any]:
     return {"type": "step", "station": station, "status": status, "note": note, "claus": claus}
 
@@ -51,12 +55,15 @@ async def prepare(settings: Settings, url: str) -> dict[str, Any]:
     claude = make_claude(settings)
     if not settings.keenable_live or claude is None:
         raise NotReady("Live analysis isn't switched on here. Watch a recorded run instead.")
+    if not looks_like_address(url):
+        raise NotFound("That doesn't look like a website address. Type it like yourcompany.com.")
     ledger = Ledger()
     draft_id = f"draft-{uuid.uuid4().hex[:10]}"
     async with Keenable(settings, session_id=draft_id) as kn:
         profile = await read_profile(kn, claude, url, ledger)
         if profile is None:
-            raise NotReady("Couldn't read that site. Check the address and try again.")
+            raise NotFound(f"We couldn't open {host_of(url)}. Check the address is right and the site is online, "
+                           "then try again.")
         competitors = await find_competitors(kn, claude, profile, url, ledger, settings.max_competitors)
         usage = dict(kn.usage)
     return {"draft_id": draft_id, "url": normalise_url(url), "profile": profile.model_dump(),
