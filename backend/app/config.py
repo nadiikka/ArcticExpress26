@@ -54,6 +54,12 @@ class Settings:
         return bool(self.keenable_api_key)
 
     @property
+    def claude_live(self) -> bool:
+        """Claude is used only when it's switched on and credentials are present, so a run
+        never counts calls that were bound to fail."""
+        return self.use_claude and bool(_env("ANTHROPIC_API_KEY") or _env("ANTHROPIC_AUTH_TOKEN"))
+
+    @property
     def creem_live(self) -> bool:
         return bool(self.creem_api_key)
 

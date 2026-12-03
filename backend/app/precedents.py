@@ -69,8 +69,12 @@ def _norm(name: str) -> str:
     return " ".join(name.lower().split())
 
 
-def detect_changes(company: str, versions: list[Version], start_id: int = 1) -> list[Change]:
-    """Compare consecutive snapshots and name every tier that appeared, vanished or moved."""
+def detect_changes(company: str, versions: list[Version], start_id: int = 1, partial: bool = False) -> list[Change]:
+    """Compare consecutive snapshots and name every tier that appeared, vanished or moved.
+
+    partial=True is for histories read from search snippets: a snippet shows part of a page,
+    so a tier missing from it is no evidence the tier was removed. Only price moves on tiers
+    seen on both dates count."""
     versions = sorted(versions, key=lambda v: v.day)
     changes: list[Change] = []
     n = start_id
@@ -86,6 +90,8 @@ def detect_changes(company: str, versions: list[Version], start_id: int = 1) -> 
         for key, (name, price) in before.items():
             if key not in after:
                 found.append(("free_removed" if price == 0 else "tier_removed", name, price, None))
+        if partial:
+            found = [f for f in found if f[0] in ("price_up", "price_down")]
         for kind, tier, b, a in found:
             # A move that undoes an earlier move is that move's rollback, not a new precedent:
             # judge_survival marks the earlier one naughty.

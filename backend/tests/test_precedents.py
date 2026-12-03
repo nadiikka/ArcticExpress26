@@ -76,3 +76,15 @@ def test_a_rollback_is_not_a_new_move():
     versions = [v("2026-01-01", Pro=20), v("2026-02-01", Pro=14), v("2026-05-01", Pro=20), v("2026-09-01", Pro=20)]
     changes = detect_changes("X", versions)
     assert [(c.kind, c.verdict) for c in changes] == [("price_down", "naughty")]
+
+
+def test_snippet_histories_count_only_price_moves():
+    # A snippet that misses a tier is no evidence the tier was removed.
+    versions = [
+        Version("2025-01-01", {"Free": 0, "Pro": 10}),
+        Version("2025-04-01", {"Pro": 12}),
+        Version("2025-09-01", {"Free": 0, "Pro": 12, "Business": 20}),
+    ]
+    changes = detect_changes("Snippy", versions, partial=True)
+    assert [(c.kind, c.tier) for c in changes] == [("price_up", "Pro")]
+    assert changes[0].verdict == "nice"

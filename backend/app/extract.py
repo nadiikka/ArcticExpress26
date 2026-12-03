@@ -13,6 +13,8 @@ PRICE = re.compile(r"(?:[$€£]\s?(\d{1,4}(?:[.,]\d{1,2})?)|(\d{1,4}(?:[.,]\d{1
 YEARLY = re.compile(r"/\s?(?:yr|year)|per year|annual(?:ly)?|billed yearly", re.I)
 FREE = re.compile(r"^\s*(?:#+\s*)?(free|starter free|basic free)\b", re.I)
 HEADING = re.compile(r"^\s*(?:#{1,4}\s*)?([A-Z][\w+ &-]{1,28})\s*$")
+# Headings that label a section or a badge, not a plan ("MOST POPULAR", "Fireflies pricing plans")
+NOT_A_TIER = re.compile(r"popular|pricing|prices?\b|plans?\b|compare|faq|volume|minimum|after\b|save|billed|per\b", re.I)
 
 
 class Tier(BaseModel):
@@ -35,7 +37,9 @@ def heuristic_tiers(text: str) -> dict[str, float]:
             continue
         heading = HEADING.match(line)
         if heading and not PRICE.search(line):
-            last_heading = heading.group(1).strip()
+            name = heading.group(1).strip()
+            if not NOT_A_TIER.search(name):
+                last_heading = name
             continue
         match = PRICE.search(line)
         if not match or not last_heading or last_heading in tiers:
@@ -44,7 +48,7 @@ def heuristic_tiers(text: str) -> dict[str, float]:
         context = " ".join(lines[i:i + 2])
         if YEARLY.search(context) and value > 30:
             value = round(value / 12, 2)
-        if 0 < value < 5000:
+        if 1 <= value < 5000:  # sub-1 "prices" are per-minute or per-credit rates, not plans
             tiers[last_heading] = value
     return tiers
 

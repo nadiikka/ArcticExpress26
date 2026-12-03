@@ -41,7 +41,7 @@ class GiftRequest(BaseModel):
 async def health(settings: SettingsDep) -> dict[str, Any]:
     return {"keenable": settings.keenable_live, "creem": settings.creem_live,
             "creem_mode": "sandbox" if "test-api" in settings.creem_base_url else "live",
-            "claude": settings.use_claude}
+            "claude": settings.claude_live}
 
 
 @app.post("/api/run")

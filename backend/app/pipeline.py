@@ -30,7 +30,7 @@ def step(station: str, status: str, note: str = "") -> dict[str, Any]:
 
 
 def _claude(settings: Settings):
-    if not settings.use_claude:
+    if not settings.claude_live:
         return None
     try:
         from anthropic import AsyncAnthropic
@@ -88,6 +88,7 @@ async def _live(settings: Settings, brief: dict[str, Any], run_id: str, started:
 
         yield step("past", "start", "Reading past Christmases with Keenable Time Machine")
         histories: dict[str, list[Version]] = {}
+        partial: set[str] = set()  # histories read from snippets, not whole archived pages
         sem = asyncio.Semaphore(4)  # Keenable allows 5 calls at once; keep one spare
 
         async def read_tiers(text: str, company: str) -> dict[str, float]:
@@ -150,6 +151,8 @@ async def _live(settings: Settings, brief: dict[str, Any], run_id: str, started:
         if any(err == "tm_off" for _, _, err in results):
             yield step("past", "warn", "Time Machine isn't enabled on this Keenable account: reading point-in-time search instead")
         for name, versions, err in results:
+            if err == "tm_off":
+                partial.add(name)
             if err and err != "tm_off":
                 yield step("past", "warn", f"{name}: {err}")
             histories[name] = versions
@@ -183,19 +186,20 @@ async def _live(settings: Settings, brief: dict[str, Any], run_id: str, started:
 
     usage = {"keenable": keenable_usage, "creem": creem_usage, "claude": claude_calls, "demo": False}
     async for event in _assemble(settings, brief, run_id, started, histories, live_tiers, revenue,
-                                 sales_demo, usage, 0.0, claude):
+                                 sales_demo, usage, 0.0, claude, partial):
         yield event
 
 
 async def _assemble(settings: Settings, brief: dict[str, Any], run_id: str, started: float,
                     histories: dict[str, list[Version]], live_tiers: dict[str, dict[str, float]],
                     revenue: dict[str, float], sales_demo: bool, usage: dict[str, Any], pause: float,
-                    claude=None) -> AsyncIterator[dict[str, Any]]:
+                    claude=None, partial: set[str] | None = None) -> AsyncIterator[dict[str, Any]]:
     yield step("list", "start", "Writing the naughty-or-nice list")
     await asyncio.sleep(pause)
     changes = []
     for name, versions in histories.items():
-        changes.extend(detect_changes(name, versions, start_id=len(changes) + 1))
+        changes.extend(detect_changes(name, versions, start_id=len(changes) + 1,
+                                      partial=name in (partial or set())))
     nice = sum(c.verdict == "nice" for c in changes)
     naughty = sum(c.verdict == "naughty" for c in changes)
     yield {"type": "precedents", "items": [c.to_dict() for c in changes]}
