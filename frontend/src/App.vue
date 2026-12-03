@@ -209,7 +209,6 @@ const doneNotes = computed(() => Object.fromEntries(Object.entries(r.steps).filt
 <template>
   <header class="top">
     <a class="brand" href="/" @click.prevent="restart"><span class="logo">P</span>Precedent</a>
-    <span class="top-note">Reports free · Watch €19/month</span>
   </header>
 
   <!-- 1. Start: one sentence, one input -->
@@ -390,7 +389,6 @@ const doneNotes = computed(() => Object.fromEntries(Object.entries(r.steps).filt
 .top { max-width: 1120px; margin: 0 auto; padding: 18px 24px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 16px; text-decoration: none; color: var(--ink); }
 .logo { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; background: var(--night); color: #fff; font-size: 14px; }
-.top-note { font-size: 14px; color: var(--ink-soft); }
 
 .hero { max-width: 760px; margin: 0 auto; padding: 72px 24px 48px; text-align: center; }
 .hero h1 { font-size: clamp(34px, 5vw, 52px); line-height: 1.1; letter-spacing: -.03em; }
@@ -490,5 +488,5 @@ const doneNotes = computed(() => Object.fromEntries(Object.entries(r.steps).filt
 .verdict.would_have_hurt { background: #fee2e2; color: var(--wax); }
 footer { text-align: center; color: var(--ink-soft); padding: 24px 0 40px; font-size: 13px; }
 @media (max-width: 900px) { .how { grid-template-columns: 1fr 1fr; } .facts { grid-template-columns: 1fr; } }
-@media (max-width: 560px) { .url { flex-direction: column; } .top-note { display: none; } }
+@media (max-width: 560px) { .url { flex-direction: column; } }
 </style>
